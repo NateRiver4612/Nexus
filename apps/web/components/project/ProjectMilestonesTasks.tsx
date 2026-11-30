@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useGetProjectDeliverables } from '@/hooks/useDeliverables';
+import { useGetSelectedDeliverables } from '@/hooks/useDeliverables';
 import { cn, formatTimeMinutes, totalEstimatedMinutes } from '@/lib/utils';
 
 import SortableTaskRow, { TaskDragPreview } from './SortableMilestoneItem';
@@ -130,7 +130,7 @@ export const ProjectMilestonesTasks = ({
   const [activeTask, setActiveTask] = useState<PlanTask | null>(null);
   const dragOriginRef = useRef<string | null>(null);
 
-  const { data: deliverableData } = useGetProjectDeliverables({ variables: projectId });
+  const { data: deliverableData } = useGetSelectedDeliverables({ variables: projectId });
   const deliverables = Array.isArray(deliverableData) ? deliverableData : [];
   const primaryDeliverable = deliverables[0];
 

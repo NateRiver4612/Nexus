@@ -14,9 +14,16 @@ export type OnboardingDraft = {
   step: number | null;
   projectId: string | null;
   stepData: DraftStepData;
+  /** Steps 1–3 changed after the current deliverables were generated. */
+  deliverablesStale: boolean;
 };
 
-const emptyDraft: OnboardingDraft = { step: null, stepData: {}, projectId: null };
+const emptyDraft: OnboardingDraft = {
+  step: null,
+  stepData: {},
+  projectId: null,
+  deliverablesStale: false,
+};
 
 /**
  * Persisted client-side draft of the onboarding wizard. Server state stays in
@@ -53,7 +60,13 @@ export function useOnboardingDraft() {
       return { ...current, stepData: { ...current.stepData, [key]: value } };
     });
 
+  const setDeliverablesStale = (deliverablesStale: boolean) =>
+    queryClient.setQueryData<OnboardingDraft | null>(onboardingKeys.draft, (old) => {
+      const current = old ?? emptyDraft;
+      return { ...current, deliverablesStale };
+    });
+
   const clear = () => queryClient.setQueryData<OnboardingDraft | null>(onboardingKeys.draft, null);
 
-  return { draft, setStep, setStepData, clear };
+  return { draft, setStep, setStepData, setDeliverablesStale, clear };
 }

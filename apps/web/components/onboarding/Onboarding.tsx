@@ -72,8 +72,9 @@ export function Onboarding() {
 
   const projectId = onboarding?.projectId;
 
-  const { draft, setStep: setDraftStep, setStepData: setDraftStepData } = useOnboardingDraft();
-  const { step: draftStep, stepData: draftStepData } = draft;
+  const { draft, setStep: setDraftStep, setStepData: setDraftStepData, setDeliverablesStale } =
+    useOnboardingDraft();
+  const { step: draftStep, stepData: draftStepData, deliverablesStale } = draft;
 
   const { data: sources } = useGetKnowledgeSources({ variables: projectId ?? '' });
 
@@ -87,6 +88,7 @@ export function Onboarding() {
   const stepRefs = [identityRef, goalRef, sourcesRef, deliverablesRef];
 
   const resumed = useRef(false);
+  const prevDeliverableRunRef = useRef<string | null | undefined>(undefined);
   const isRestoring = useIsRestoring();
   const notReady = isRestoring || isLoading;
 
@@ -101,11 +103,24 @@ export function Onboarding() {
     setDraftStep(clampStep((onboarding?.step ?? 1) - 1));
   }, [notReady, onboarding, draftStep, setDraftStep]);
 
+  // A new run (first generation or regenerate) makes the current deliverables fresh.
+  useEffect(() => {
+    if (
+      prevDeliverableRunRef.current !== undefined &&
+      prevDeliverableRunRef.current !== onboarding?.deliverableRunId
+    ) {
+      setDeliverablesStale(false);
+    }
+    prevDeliverableRunRef.current = onboarding?.deliverableRunId;
+  }, [onboarding?.deliverableRunId, setDeliverablesStale]);
+
   const initialStep = clampStep((onboarding?.step ?? 1) - 1);
   const step = clampStep(draftStep ?? initialStep);
   const mergedData = { ...onboarding?.stepData, ...draftStepData };
 
   const activeSources = (sources ?? []).filter((source) => source.status !== 'failed');
+  const sourcesReady =
+    activeSources.length > 0 && activeSources.every((source) => source.status === 'ready');
   const deliverables = mergedData.step4?.deliverables ?? [];
 
   const completion: StepCompletion = {
@@ -223,12 +238,27 @@ export function Onboarding() {
     return <OnboardingSkeleton />;
   }
 
+  // Steps 1–3 feed the suggestion prompt. If the saved data actually changes while
+  // deliverables exist, flag them as possibly outdated (we never delete them).
+  const markDeliverablesStaleIfChanged = (
+    key: 'step1' | 'step2' | 'step3',
+    data: unknown,
+  ) => {
+    if (!onboarding?.deliverableRunId) return;
+
+    const saved = onboarding.stepData?.[key];
+    if (JSON.stringify(saved) !== JSON.stringify(data)) {
+      setDeliverablesStale(true);
+    }
+  };
+
   const stepBodies = [
     <Step1
       key="identity"
       ref={identityRef}
       defaults={mergedData.step1}
       onSave={async (data) => {
+        markDeliverablesStaleIfChanged('step1', data);
         await saveStep({ step: 1, data });
         setDraftStepData('step1', data);
       }}
@@ -239,6 +269,7 @@ export function Onboarding() {
       ref={goalRef}
       defaults={mergedData.step2}
       onSave={async (data) => {
+        markDeliverablesStaleIfChanged('step2', data);
         await saveStep({ step: 2, data });
         setDraftStepData('step2', data);
       }}
@@ -250,6 +281,7 @@ export function Onboarding() {
       projectId={projectId}
       defaults={mergedData.step3}
       onSave={async (data) => {
+        markDeliverablesStaleIfChanged('step3', data);
         await saveStep({ step: 3, data });
         setDraftStepData('step3', data);
       }}
@@ -258,6 +290,12 @@ export function Onboarding() {
       key="deliverables"
       ref={deliverablesRef}
       projectId={projectId}
+      onboardingId={onboarding?.id}
+      category={mergedData.step1?.category}
+      active={step === 3}
+      sourcesReady={sourcesReady}
+      deliverableRunId={onboarding?.deliverableRunId}
+      outdated={deliverablesStale}
       defaults={mergedData.step4}
       onSave={async (data) => {
         await saveStep({ step: 4, data });

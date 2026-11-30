@@ -5,30 +5,32 @@ import {
   deliverableSchema,
   errorResponseSchema,
   successResponseSchema,
+  updateDeliverableSchema,
 } from '@nexus/zod-schemas';
 
 import { getDb } from '@nexus/db';
 
-import { requireCustomDeliverable } from '../../deliverables/middlewares';
 import { DeliverableService } from '../../deliverables/service';
-import { ensureExists, InternalError } from '../../../errors';
 
-export const deleteDeliverableRoute = defineOpenAPIRoute({
+export const updateDeliverableRoute = defineOpenAPIRoute({
   route: createRoute({
-    method: 'delete',
-    path: '/:projectId/deliverables/:deliverableId/delete',
+    method: 'patch',
+    path: '/:projectId/deliverables/:deliverableId',
     request: {
       params: deliverableParamsSchema,
+      body: {
+        content: { 'application/json': { schema: updateDeliverableSchema } },
+        required: true,
+      },
     },
-    middleware: [requireCustomDeliverable],
     responses: {
       200: {
         content: { 'application/json': { schema: successResponseSchema(deliverableSchema) } },
-        description: 'Custom deliverable deleted',
+        description: 'Deliverable updated',
       },
       400: {
         content: { 'application/json': { schema: errorResponseSchema } },
-        description: 'Only custom deliverables can be deleted',
+        description: 'Invalid deliverable update',
       },
       401: {
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -36,21 +38,18 @@ export const deleteDeliverableRoute = defineOpenAPIRoute({
       },
       404: {
         content: { 'application/json': { schema: errorResponseSchema } },
-        description: 'Deliverable not found',
+        description: 'Deliverable not found for this project',
       },
     },
   }),
   handler: async (c) => {
     const { projectId, deliverableId } = c.req.valid('param');
+    const input = c.req.valid('json');
 
     const db = getDb();
     const service = DeliverableService(db);
 
-    const deleted = ensureExists(
-      await service.removeCustom(projectId, deliverableId),
-      InternalError('Deliverable could not be deleted'),
-    );
-
-    return c.json({ data: deleted, message: 'Deliverable deleted' }, 200);
+    const item = await service.update(projectId, deliverableId, input);
+    return c.json({ data: item, message: 'Deliverable updated' }, 200);
   },
 });

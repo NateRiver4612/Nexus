@@ -3,11 +3,11 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { assignDeliverablesRoute } from './assignDeliverables';
 import { completeProjectOnboardingRoute } from './completeOnboarding';
 import { createProjectRoute } from './createProject';
-import { deleteDeliverableRoute } from './deleteDeliverable';
 import { deleteProjectRoute } from './deleteProject';
 import { getOnboardingRoute } from './getOnboarding';
 import { getProjectRoute } from './getProject';
-import { getProjectDeliverablesRoute } from './getProjectDeliverables';
+import { getGeneratedDeliverablesRoute } from './getGeneratedDeliverables';
+import { getSelectedDeliverablesRoute } from './getSelectedDeliverables';
 import { getProjectMilestonesRoute } from '../../milestones/routes/getMilestones';
 import { updateProjectMilestonePositionsRoute } from '../../milestones/routes/updateMilestonePositions';
 import { getProjectResearchRoute } from '../../research/routes/getProjectResearch';
@@ -18,7 +18,9 @@ import { removeResearchSourceRoute } from '../../research/routes/removeResearchS
 import { getProjectsRoute } from './getProjects';
 import { removeDeliverableRoute } from './removeDeliverable';
 import { submitProjectOnboardingRoute } from './submitOnboarding';
+import { suggestDeliverablesRoute } from './suggestDeliverables';
 import { saveOnboardingRoute } from './saveOnboarding';
+import { updateDeliverableRoute } from './updateDeliverable';
 import { updateProjectRoute } from './updateProject';
 import { requireAuth } from '../../../auth-middleware';
 import { requireProjectAccess } from '../middlewares';
@@ -42,7 +44,15 @@ export function projectRoutes() {
       route: completeProjectOnboardingRoute.route,
       handler: completeProjectOnboardingRoute.handler,
     },
-    { route: getProjectDeliverablesRoute.route, handler: getProjectDeliverablesRoute.handler },
+    {
+      route: suggestDeliverablesRoute.route,
+      handler: suggestDeliverablesRoute.handler,
+    },
+    {
+      route: getGeneratedDeliverablesRoute.route,
+      handler: getGeneratedDeliverablesRoute.handler,
+    },
+    { route: getSelectedDeliverablesRoute.route, handler: getSelectedDeliverablesRoute.handler },
     { route: getProjectMilestonesRoute.route, handler: getProjectMilestonesRoute.handler },
     { route: getProjectResearchRoute.route, handler: getProjectResearchRoute.handler },
     {
@@ -57,8 +67,8 @@ export function projectRoutes() {
       handler: updateProjectMilestonePositionsRoute.handler,
     },
     { route: assignDeliverablesRoute.route, handler: assignDeliverablesRoute.handler },
+    { route: updateDeliverableRoute.route, handler: updateDeliverableRoute.handler },
     { route: removeDeliverableRoute.route, handler: removeDeliverableRoute.handler },
-    { route: deleteDeliverableRoute.route, handler: deleteDeliverableRoute.handler },
     { route: getProjectsRoute.route, handler: getProjectsRoute.handler },
     { route: createProjectRoute.route, handler: createProjectRoute.handler },
     { route: getProjectRoute.route, handler: getProjectRoute.handler },

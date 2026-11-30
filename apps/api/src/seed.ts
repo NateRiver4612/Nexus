@@ -22,8 +22,6 @@ import {
   workspaces,
 } from '@nexus/db';
 
-import { DELIVERABLE_DEFINITIONS } from '@nexus/zod-schemas/constants';
-
 const db = getDb();
 
 const authorId = 'a0f5634e-3f1c-4b8e-9c2a-000000000001';
@@ -88,16 +86,6 @@ async function main() {
   await db
     .insert(projectMembers)
     .values({ projectId: project.id, userId: authorId, role: 'owner' });
-
-  // System-seeded deliverable presets — global catalog (no projectId, no createdBy).
-  await db.insert(deliverables).values(
-    DELIVERABLE_DEFINITIONS.map((definition) => ({
-      name: definition.label,
-      kind: definition.kind,
-      isCustom: false,
-      isSystem: true,
-    })),
-  );
 
   const milestone = (
     await db

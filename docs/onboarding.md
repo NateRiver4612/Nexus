@@ -6,12 +6,12 @@ model, and the `level` input that scopes the generated plan.
 
 ## Steps
 
-| #   | Step                | Captures                          | Notes                                                                    |
-| --- | ------------------- | --------------------------------- | ------------------------------------------------------------------------ |
-| 1   | Identity & category | `name`, `description`, `category` | Creates the draft project + `project_onboarding` row.                    |
-| 2   | Goal & track        | `context` (the goal), `level`     | `level` is **required** — it scopes the plan (see below).                |
-| 3   | Knowledge sources   | knowledge sources                 | Files / links / YouTube / copied text — see `docs/knowledge-sources.md`. |
-| 4   | Deliverables        | preset + custom deliverables      | Attached to the project via the assignment table.                        |
+| #   | Step                | Captures                          | Notes                                                                           |
+| --- | ------------------- | --------------------------------- | ------------------------------------------------------------------------------- |
+| 1   | Identity & category | `name`, `description`, `category` | Creates the draft project + `project_onboarding` row.                           |
+| 2   | Goal & track        | `context` (the goal), `level`     | `level` is **required** — it scopes the plan (see below).                       |
+| 3   | Knowledge sources   | knowledge sources                 | Files / links / YouTube / copied text — see `docs/knowledge-sources.md`.        |
+| 4   | Deliverables        | AI-suggested deliverables         | Generated from steps 1–3, editable/selectable, assigned to the project.         |
 
 The four steps render as one connected, single-screen workflow: only the current
 step is expanded, and a sticky **live blueprint preview** on the right reviews
@@ -22,11 +22,44 @@ Each step persists its payload into `project_onboarding.step_data` (jsonb). The
 per-step shape is the matching `onboardingStepN` schema in `@nexus/zod-schemas`;
 `@nexus/types` derives `OnboardingStepNInputType` from it.
 
+## Category
+
+Chosen in step 1, `category` is required and currently limited to
+`engineering | research | personal`. It scopes the deliverable-suggestion prompt
+and selects which fallback set is used if that AI run fails. Changing the category
+invalidates any existing suggestions.
+
+## Deliverable suggestions
+
+Step 4 is not a static preset picker. Entering it starts a separate AI run after
+steps 1–3 are saved:
+
+```
+steps 1–3 complete + all non-failed knowledge sources ready
+  → insert ai_runs (ai_task = deliverable-suggestion)
+  → set project_onboarding.deliverable_run
+  → worker: step 1–3 + knowledge excerpts → forced tool call → Zod validation
+  → replace the project's generated deliverables
+  → step 4 polls the run and shows the cards
+```
+
+- The run returns 4–6 deliverables, each with `name`, `description`, and `kind`
+  (`report | study_guide | diagram | code`).
+- Suggestions are editable (name/description) before selection.
+- If generation fails, the worker inserts **three category fallbacks** for that
+  project and step 4 offers retry.
+- Regenerating replaces the project's previous generated rows and clears the old
+  step-4 selection.
+- Saving steps 1–3 never deletes the generated deliverables or the selection. When
+  the saved inputs actually differ from what the current suggestions were based on,
+  step 4 flags them as possibly outdated and offers a regenerate — the user decides
+  whether to refresh.
+
 ## Level
 
 Chosen in step 2, `level` is a required enum (`beginner | intermediate | advanced`)
 that scopes how much of the arc the generated plan covers. It's applied through
-`LEVEL_GUIDANCE` in `apps/api/src/modules/kickoff/prompt.ts`:
+`LEVEL_GUIDANCE` in `apps/api/src/modules/kickoff/prompts/shared.ts`:
 
 - **beginner** — a small, contained plan covering the fundamentals and producing
   something basic but complete. Lightest of the three.
@@ -37,14 +70,18 @@ that scopes how much of the arc the generated plan covers. It's applied through
 
 ## Data model
 
-- `project_onboarding` — `status` (`in_progress | submitted | completed`), `step`,
-  `ai_run` (FK to `ai_runs`), `step_data` (jsonb), `completed_at`.
-- `deliverables` — shared catalog (system presets have `project_id = null`; custom
-  rows carry the owning `project_id`).
+- `project_onboarding` — `onboarding_status` (`in_progress | submitted | completed`),
+  `step`, `ai_run` (kickoff run), `deliverable_run` (suggestion run), `step_data`
+  (jsonb), `completed_at`.
+- `deliverables` — project-scoped generated deliverables: `project_id`, `category`,
+  `name`, `description`, and `kind` (`report | study_guide | diagram | code`).
+  `(project_id, name)` is unique. There is no global preset catalog.
 - `deliverables_projects_assignment` — many-to-many link; a project's _selected_
   deliverables are read by joining through this table.
 
 ## AI kickoff flow
+
+The kickoff runs after step 4, separate from the deliverable-suggestion run:
 
 ```
 Submit ("Generate Project Plan")
@@ -96,12 +133,15 @@ after.
   `Onboarding.handleNext` won't advance. Resuming with already-valid saved data
   skips a redundant re-save.
 - **Server:** `saveOnboarding` validates each step against its `onboardingStepN`
-  schema; `requireCompleteOnboarding` / `requireOnboardingForProject` middlewares
-  enforce that the required steps exist before submit/complete.
+  schema; `requireCompleteOnboarding` / `requireOnboardingForProject` enforce all
+  four steps before submit/complete, while `requireOnboardingThroughStep3` gates
+  deliverable suggestions.
 
 ## Surfaces
 
 - **API:** `apps/api/src/modules/projects/routes` — `getOnboarding`, `saveOnboarding`,
-  `submitOnboarding`, `completeOnboarding`, and the project-scoped deliverable routes.
+  `suggestDeliverables`, `submitOnboarding`, `completeOnboarding`,
+  `getGeneratedDeliverables`, `getSelectedDeliverables`, plus the deliverable
+  edit/assign/remove routes.
 - **Web:** `apps/web/components/onboarding/` (`Step1`–`Step4`, `Onboarding.tsx`,
   `StepCard`, `BlueprintPreview`) and the `new-project/preview` page.

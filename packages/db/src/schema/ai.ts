@@ -35,6 +35,7 @@ export const aiTask = pgEnum('ai_task', [
   'research',
   'artifact-generation',
   'project-health',
+  'deliverable-suggestion',
 ]);
 
 /**
@@ -46,6 +47,7 @@ export const runStage = pgEnum('ai_run_stage', [
   'researching',
   'drafting_milestones',
   'drafting_summary',
+  'suggesting_deliverables',
   'gathering_context',
   'drafting_artifact',
   'rendering_artifact',

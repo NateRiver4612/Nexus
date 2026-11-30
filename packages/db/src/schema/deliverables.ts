@@ -1,8 +1,8 @@
 import {
-  boolean,
   index,
   pgEnum,
   pgTable,
+  text,
   timestamp,
   uniqueIndex,
   uuid,
@@ -10,37 +10,36 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import { idColumn, timestamps } from './columns';
-import { projects } from './projects';
-import { users } from './users';
+import { projectCategory, projects } from './projects';
 
 export const deliverableKind = pgEnum('deliverable_kind', [
-  'word_report',
-  'spreadsheet',
-  'presentation',
-  'timeline',
-  'meeting_notes',
-  'research_summary',
-  'financial_model',
-  'custom',
+  'report',
+  'study_guide',
+  'diagram',
+  'code',
 ]);
 
 /**
- * Project-scoped deliverables selected during onboarding (and later on the
- * project page). Presets carry their `kind`; user-typed ones are `custom`.
+ * Project-scoped deliverables. Every row is generated for one project — either by the
+ * deliverable-suggestion AI run or by its fallback when that run fails.
  */
 export const deliverables = pgTable(
   'deliverables',
   {
     id: idColumn(),
-    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    category: projectCategory('category').notNull(),
     name: varchar('name', { length: 255 }).notNull(),
+    description: text('description').notNull(),
     kind: deliverableKind('kind').notNull(),
-    isCustom: boolean('is_custom').notNull().default(false),
-    isSystem: boolean('is_system').notNull().default(true),
-    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'cascade' }),
     ...timestamps,
   },
-  (table) => [index('deliverables_project_idx').on(table.projectId)],
+  (table) => [
+    uniqueIndex('deliverables_project_name_unique_idx').on(table.projectId, table.name),
+    index('deliverables_project_idx').on(table.projectId),
+  ],
 );
 
 export type Deliverable = typeof deliverables.$inferSelect;

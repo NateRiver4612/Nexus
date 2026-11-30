@@ -56,13 +56,17 @@ export const OnboardingService = (db: Db) => {
           });
         }
 
+        // Steps 1–3 are inputs to the deliverable suggestions, but we don't delete or
+        // clear anything here: the existing deliverables stay put and step 4 simply
+        // flags them as possibly outdated so the user can choose to regenerate.
         const prev = (existing.stepData ?? {}) as Record<string, unknown>;
+        const nextStepData = { ...prev, [key]: input.data };
 
         const updatedOnboarding = await txOnboardingRepository.update(existing.id, {
           step: input.step,
           projectId,
           status: 'in_progress',
-          stepData: { ...prev, [key]: input.data },
+          stepData: nextStepData,
         });
 
         return updatedOnboarding!;
@@ -104,6 +108,7 @@ function toOnboardingView(row: OnboardingRow): OnboardingStateType {
     step: row.step,
     projectId: row.projectId,
     aiRunId: row.aiRun,
+    deliverableRunId: row.deliverableRun,
     stepData: (row.stepData ?? {}) as OnboardingStateType['stepData'],
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

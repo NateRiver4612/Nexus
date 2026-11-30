@@ -91,14 +91,12 @@ import {
   updateOnboardingSchema,
   createKnowledgeSourceTextSchema,
   createKnowledgeSourceYoutubeSchema,
-  createDeliverableSchema,
   assignDeliverablesSchema,
-  deliverablesQuerySchema,
   deliverableSchema,
   deliverableListSchema,
-  updateDeliverableSchema,
   deliverableParamsSchema,
   deliverableKindSchema,
+  updateDeliverableSchema,
   aiTaskEnum,
   runStageEnum,
   submitOnboardingOutputSchema,
@@ -288,11 +286,9 @@ export type CreateKnowledgeSourceYoutubeType = z.infer<typeof createKnowledgeSou
 export type DeliverableKindType = z.infer<typeof deliverableKindSchema>;
 export type DeliverableType = z.infer<typeof deliverableSchema>;
 export type DeliverableListType = z.infer<typeof deliverableListSchema>;
-export type CreateDeliverableInputType = z.infer<typeof createDeliverableSchema>;
 export type AssignDeliverablesInputType = z.infer<typeof assignDeliverablesSchema>;
-export type DeliverablesQueryType = z.infer<typeof deliverablesQuerySchema>;
-export type UpdateDeliverableInputType = z.infer<typeof updateDeliverableSchema>;
 export type DeliverableParamsType = z.infer<typeof deliverableParamsSchema>;
+export type UpdateDeliverableInputType = z.infer<typeof updateDeliverableSchema>;
 
 export type NotificationType = z.infer<typeof notificationSchema>;
 export type NotificationListType = z.infer<typeof notificationListSchema>;

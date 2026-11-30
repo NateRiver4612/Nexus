@@ -1,7 +1,9 @@
 import { z } from '@hono/zod-openapi';
 
+import { projectCategoryEnum } from './categories';
 import { idSchema, partialWithoutDefaults, timestampSchema } from './common';
 import { ACCEPTED_UPLOAD_TYPES, MAX_FILE_SIZE } from './constants';
+import { deliverableKindSchema } from './deliverables';
 
 export const fileSchema = z
   .instanceof(File, { message: 'Please select a valid file.' })
@@ -20,14 +22,6 @@ export const fileSchema = z
 export const projectStatusEnum = z
   .enum(['draft', 'active', 'paused', 'archived', 'completed'])
   .default('draft');
-
-export const projectCategoryEnum = z.enum([
-  'marketing',
-  'finance',
-  'research',
-  'engineering',
-  'personal',
-]);
 
 export const projectSchema = z
   .object({
@@ -131,8 +125,7 @@ export const onboardingStep4Schema = z.object({
     .object({
       id: z.uuid(),
       name: z.string(),
-      kind: z.string(),
-      isCustom: z.boolean(),
+      kind: deliverableKindSchema,
     })
     .array()
     .min(1)
@@ -140,9 +133,8 @@ export const onboardingStep4Schema = z.object({
       example: [
         {
           id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
-          name: 'Word report',
-          kind: 'word_report',
-          isCustom: false,
+          name: 'Report',
+          kind: 'report',
         },
       ],
     }),
@@ -191,6 +183,7 @@ export const onboardingStateSchema = z
     step: z.number().int().min(1).max(5).default(1),
     projectId: idSchema,
     aiRunId: idSchema.nullish(),
+    deliverableRunId: idSchema.nullish(),
     stepData: onboardingDataSchema.partial().default({}),
     ...timestampSchema,
   })

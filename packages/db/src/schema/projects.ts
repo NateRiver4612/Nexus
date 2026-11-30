@@ -27,10 +27,8 @@ export const projectStatus = pgEnum('project_status', [
 ]);
 
 export const projectCategory = pgEnum('project_category', [
-  'marketing',
-  'finance',
-  'research',
   'engineering',
+  'research',
   'personal',
 ]);
 
@@ -117,6 +115,9 @@ export const projectOnboarding = pgTable(
     status: projectOnboardingStatus('onboarding_status').notNull().default('in_progress'),
     step: integer('step').notNull().default(1),
     aiRun: uuid('ai_run').references(() => aiRuns.id, {
+      onDelete: 'set null',
+    }),
+    deliverableRun: uuid('deliverable_run').references(() => aiRuns.id, {
       onDelete: 'set null',
     }),
     completedAt: timestamp('completed_at', { withTimezone: true }),

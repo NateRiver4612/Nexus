@@ -19,8 +19,6 @@ const CARD_WIDTH_CLASS = 'w-full max-w-[34rem] shrink-0';
 const CATEGORY_STYLES: Record<ProjectCategoryType, string> = {
   engineering: 'bg-primary-soft text-primary-foreground',
   research: 'bg-accent-secondary-soft text-accent-secondary-foreground',
-  marketing: 'bg-accent-tertiary-soft text-accent-tertiary-foreground',
-  finance: 'bg-accent-soft text-accent-foreground',
   personal: 'bg-surface-secondary text-muted-foreground',
 };
 

@@ -53,7 +53,7 @@ export const assignDeliverablesRoute = defineOpenAPIRoute({
     await service.ensureAssignable(projectId, deliverableIds);
     await service.assign(projectId, deliverableIds);
 
-    const items = await service.listAssigned(projectId);
+    const items = await service.listSelected(projectId);
     return c.json({ data: items, message: 'Deliverables assigned' }, 200);
   },
 });

@@ -1,11 +1,11 @@
 import { deliverables, type Db } from '@nexus/db';
 import type {
   AssignDeliverablesInputType,
-  CreateDeliverableInputType,
   DeliverableType,
+  UpdateDeliverableInputType,
 } from '@nexus/types';
 
-import { ensure, NotFoundError } from '../../errors';
+import { ensure, ensureExists, NotFoundError } from '../../errors';
 import { DeliverableRepository } from './repository';
 
 type DeliverableRow = typeof deliverables.$inferSelect;
@@ -13,37 +13,19 @@ type DeliverableRow = typeof deliverables.$inferSelect;
 export function DeliverableService(db: Db) {
   const repository = DeliverableRepository(db);
 
-  /** Available for a project — global presets + that project's own rows. */
-  async function list(projectId?: string): Promise<DeliverableType[]> {
-    const rows = await repository.listAvailable(projectId);
+  /** Every generated deliverable for one project. */
+  async function listGenerated(projectId: string): Promise<DeliverableType[]> {
+    const rows = await repository.listGeneratedByProject(projectId);
     return rows.map(toView);
   }
 
   /** A project's selected deliverables, via the assignment join. */
-  async function listAssigned(projectId: string): Promise<DeliverableType[]> {
-    const rows = await repository.listAssignedByProject(projectId);
+  async function listSelected(projectId: string): Promise<DeliverableType[]> {
+    const rows = await repository.listSelectedByProject(projectId);
     return rows.map((row) => toView(row.deliverable));
   }
 
-  async function create(
-    input: CreateDeliverableInputType,
-    userId: string,
-  ): Promise<DeliverableType> {
-    const rows = await repository.insert({
-      projectId: input.projectId,
-      name: input.name,
-      kind: input.kind,
-      isCustom: input.isCustom ?? false,
-      isSystem: false, // user-created rows are never system
-      createdBy: userId,
-    });
-    return toView(rows[0]!);
-  }
-
-  /**
-   * Validates that every requested deliverable exists and is available to the
-   * project (a global preset, or owned by this project). Throws 404 otherwise.
-   */
+  /** Every requested deliverable must exist and belong to this project. */
   async function ensureAssignable(projectId: string, deliverableIds: string[]) {
     const unique = [...new Set(deliverableIds)];
     if (unique.length === 0) return;
@@ -54,8 +36,8 @@ export function DeliverableService(db: Db) {
     for (const deliverableId of unique) {
       const row = found.get(deliverableId);
       ensure(
-        row != null && (!row.projectId || row.projectId === projectId),
-        NotFoundError(`Deliverable ${deliverableId} is not available for this project.`),
+        row != null && row.projectId === projectId,
+        NotFoundError(`Deliverable ${deliverableId} not found for this project.`),
       );
     }
   }
@@ -71,26 +53,29 @@ export function DeliverableService(db: Db) {
     await repository.removeAssignment(projectId, deliverableId);
   }
 
-  /** Hard-deletes a custom deliverable row — returns the deleted row, or null. */
-  async function removeCustom(
+  async function update(
     projectId: string,
     deliverableId: string,
-  ): Promise<DeliverableType | null> {
-    const row = await repository.deleteCustomById(projectId, deliverableId);
-    return row ? toView(row) : null;
+    input: UpdateDeliverableInputType,
+  ): Promise<DeliverableType> {
+    const row = ensureExists(
+      await repository.update({ projectId, deliverableId, patch: input }),
+      NotFoundError('Deliverable not found for this project.'),
+    );
+    return toView(row);
   }
 
-  return { list, listAssigned, create, assign, remove, removeCustom, ensureAssignable };
+  return { listGenerated, listSelected, assign, remove, update, ensureAssignable };
 }
 
 function toView(row: DeliverableRow): DeliverableType {
   return {
     id: row.id,
     projectId: row.projectId,
+    category: row.category,
     name: row.name,
+    description: row.description,
     kind: row.kind,
-    isCustom: row.isCustom,
-    isSystem: row.isSystem,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

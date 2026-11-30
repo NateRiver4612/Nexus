@@ -28,10 +28,7 @@ type Step1Props = {
 const CATEGORY_TONES: Record<string, CardRadioTone> = {
   engineering: 'violet',
   research: 'pink',
-  marketing: 'amber',
-  finance: 'green',
   personal: 'peach',
-  other: 'slate',
 };
 
 const categoryOptions: CardRadioOption[] = DEFAULT_ONBOARDING_CATEGORIES.map((item) => ({
@@ -86,7 +83,6 @@ export function Step1({ ref, defaults, onSave, onDraftChange }: Step1Props) {
           label="Category"
           labelHint="Suggests technical specs, milestone timelines, and repo/doc sources."
           options={categoryOptions}
-          otherValue="other"
           gridClassName="lg:grid-cols-3"
         />
       </div>

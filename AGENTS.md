@@ -29,6 +29,7 @@ Bun + Turborepo, TypeScript. Hono API (`apps/api`, typed end-to-end via `AppType
 - No code for code's sake: justify any new abstraction/refactor against a concrete stated problem, or leave it as-is.
 - Reuse existing schemas/types/utilities before creating new ones.
 - Keep changes to 1-3 files per step.
+- **One PR, one migration.** A branch/PR ships at most one Drizzle migration — if development generated several, squash them into the latest one before committing. Never rewrite a migration already merged to `main`.
 - Never commit without approval — draft the message, show it, wait for the go-ahead.
 - After a commit, suggest 2–3 candidates for `notes/troubleshooting/` (`backend.md`,
   `frontend.md`, or `ai.md`): the non-obvious

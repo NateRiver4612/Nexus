@@ -242,7 +242,6 @@ export const KickoffPlanList = ({
             onToggleTask={(taskIndex) =>
               toggleTask(kickoffTaskKey({ milestoneIndex: activeIndex, taskIndex }))
             }
-            clampDescription
             className="min-h-0 flex-1"
             action={
               <Button type="button" variant="outline" size="sm" onClick={() => setDetailOpen(true)}>

@@ -24,9 +24,7 @@ export function buildResearchBriefUserPrompt({
 }: ResearchBriefContext): string {
   const { step1, step2, step4 } = stepData;
 
-  const deliverables = step4.deliverables
-    .map((d) => (d.isCustom ? `${d.name} (custom)` : d.name))
-    .join(', ');
+  const deliverables = step4.deliverables.map((d) => d.name).join(', ');
 
   const lines = [
     `Today's date: ${today}`,

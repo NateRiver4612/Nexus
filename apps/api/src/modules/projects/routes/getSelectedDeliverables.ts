@@ -10,10 +10,10 @@ import { getDb } from '@nexus/db';
 
 import { DeliverableService } from '../../deliverables/service';
 
-export const getProjectDeliverablesRoute = defineOpenAPIRoute({
+export const getSelectedDeliverablesRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/:projectId/deliverables',
+    path: '/:projectId/deliverables/selected',
     request: {
       params: projectIdParamsSchema,
     },
@@ -34,7 +34,7 @@ export const getProjectDeliverablesRoute = defineOpenAPIRoute({
     const db = getDb();
     const service = DeliverableService(db);
 
-    const items = await service.listAssigned(projectId);
+    const items = await service.listSelected(projectId);
     return c.json(items, 200);
   },
 });

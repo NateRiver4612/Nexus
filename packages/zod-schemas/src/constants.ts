@@ -1,20 +1,12 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   BookOpen,
-  Calculator,
-  CalendarRange,
   Code,
-  DollarSign,
-  Ellipsis,
   FileText,
-  Megaphone,
-  NotebookPen,
-  Presentation,
   Rocket,
-  ScrollText,
   Sprout,
-  Table,
   User,
+  Workflow,
   Wrench,
 } from 'lucide-react';
 
@@ -61,24 +53,9 @@ export const DEFAULT_ONBOARDING_CATEGORIES = [
     icon: BookOpen,
   },
   {
-    label: 'Marketing',
-    value: 'marketing',
-    icon: Megaphone,
-  },
-  {
-    label: 'Finance',
-    value: 'finance',
-    icon: DollarSign,
-  },
-  {
     label: 'Personal',
     value: 'personal',
     icon: User,
-  },
-  {
-    label: 'Other',
-    value: 'other',
-    icon: Ellipsis,
   },
 ];
 
@@ -104,28 +81,72 @@ export const ONBOARDING_LEVELS = [
   },
 ] as const;
 
-/** Preset deliverable options shown in onboarding step 4 (custom is added by the user). */
-/* Deliverable presets split in two:
-   - DEFINITIONS: kind + label (shared — the seed creates these rows, client falls back to labels)
-   - KIND_ICONS: kind + icon (display only on the cards). */
-export const DELIVERABLE_DEFINITIONS = [
-  { kind: 'word_report', label: 'Word report' },
-  { kind: 'spreadsheet', label: 'Spreadsheet' },
-  { kind: 'presentation', label: 'Presentation' },
-  { kind: 'timeline', label: 'Timeline' },
-  { kind: 'meeting_notes', label: 'Meeting notes' },
-  { kind: 'research_summary', label: 'Research summary' },
-  { kind: 'financial_model', label: 'Financial model' },
+/**
+ * Tiny built-in fallback set used only when the deliverable-suggestion AI run fails.
+ * These are inserted as project-scoped deliverables so selection/assignment still work.
+ */
+export const DELIVERABLE_FALLBACKS = [
+  {
+    category: 'engineering',
+    name: 'Technical Design Doc',
+    description: 'Architecture, constraints, alternatives, and key decisions',
+    kind: 'report',
+  },
+  {
+    category: 'engineering',
+    name: 'Architecture Diagram',
+    description: 'Component, data-flow, or sequence view of the system',
+    kind: 'diagram',
+  },
+  {
+    category: 'engineering',
+    name: 'Test Plan',
+    description: 'Test levels, key cases, environments, and exit criteria',
+    kind: 'report',
+  },
+  {
+    category: 'research',
+    name: 'Research Proposal',
+    description: 'Question, scope, significance, method, and timeline',
+    kind: 'report',
+  },
+  {
+    category: 'research',
+    name: 'Literature Review',
+    description: 'Themes, debates, gaps, and cited synthesis',
+    kind: 'report',
+  },
+  {
+    category: 'research',
+    name: 'Findings Synthesis',
+    description: 'Patterns, evidence, contradictions, and implications',
+    kind: 'report',
+  },
+  {
+    category: 'personal',
+    name: 'Goal & Habit Plan',
+    description: 'Outcome, habits, triggers, and weekly review cadence',
+    kind: 'report',
+  },
+  {
+    category: 'personal',
+    name: 'Personal Roadmap',
+    description: 'Phases, milestones, and dependencies',
+    kind: 'diagram',
+  },
+  {
+    category: 'personal',
+    name: 'Retrospective & Reflection',
+    description: "What worked, what didn't, and next adjustments",
+    kind: 'report',
+  },
 ] as const;
 
-type DeliverableKindLiteral = (typeof DELIVERABLE_DEFINITIONS)[number]['kind'] | 'custom';
+type DeliverableKindLiteral = 'report' | 'study_guide' | 'diagram' | 'code';
 
 export const DELIVERABLE_KIND_ICONS: Partial<Record<DeliverableKindLiteral, LucideIcon>> = {
-  word_report: FileText,
-  spreadsheet: Table,
-  presentation: Presentation,
-  timeline: CalendarRange,
-  meeting_notes: NotebookPen,
-  research_summary: ScrollText,
-  financial_model: Calculator,
+  report: FileText,
+  study_guide: BookOpen,
+  diagram: Workflow,
+  code: Code,
 } as const;
