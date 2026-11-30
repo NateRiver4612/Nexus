@@ -42,6 +42,10 @@ export type AttemptToolCallFailure = {
   missingKeys?: string[];
   /** Per-field validation problems, e.g. "milestones.0.tasks.1.description: Too big: ..." */
   issues?: string[];
+  /** The model's parsed arguments, when it produced valid JSON — lets a retry see its own text. */
+  parsedArgs?: unknown;
+  /** Token usage of the failed call, so a recovered result can still be accounted for. */
+  usage?: CompletionUsage;
 };
 
 /** Discriminated on `ok`, so callers get either validated data or the retry diagnostics. */
@@ -104,6 +108,8 @@ export async function attemptToolCall<T>({
       ok: false,
       finishReason,
       missingKeys: [],
+      parsedArgs: undefined,
+      usage: response.usage,
       error: new Error(
         `DeepSeek did not return a result via the expected tool call: ${toolName} (finish_reason: ${finishReason})`,
       ),
@@ -130,6 +136,7 @@ export async function attemptToolCall<T>({
         ok: false,
         finishReason,
         missingKeys: [],
+        usage: response.usage,
         error: new Error(
           `DeepSeek returned malformed ${toolName} arguments (finish_reason: ${finishReason}, ` +
             `arguments: ${preview(toolCall.function.arguments)}). jsonrepair failed: ` +
@@ -155,6 +162,8 @@ export async function attemptToolCall<T>({
       finishReason,
       missingKeys,
       issues: result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
+      parsedArgs,
+      usage: response.usage,
       error: new Error(
         `AI ${toolName} failed validation (finish_reason: ${finishReason}): ` +
           `${result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')} ` +
@@ -178,6 +187,12 @@ export type AttemptToolCallWithRetryInput<T> = {
   model?: string;
   /** Appended as an extra user message before the retry; null → retry with just a bigger budget. */
   buildCorrection: (failure: AttemptToolCallFailure) => string | null;
+  /**
+   * Last-resort salvage, called only when the retry still fails for a reason other than
+   * truncation. Returning data lets the caller continue with a repaired result instead of
+   * aborting; returning null falls through to the normal throw.
+   */
+  recover?: (failure: AttemptToolCallFailure) => T | null;
   /** Label for the final token-limit error, e.g. "plan generation". */
   label: string;
 };
@@ -197,6 +212,7 @@ export async function attemptToolCallWithRetry<T>({
   maxTokensRetry,
   model,
   buildCorrection,
+  recover,
   label,
 }: AttemptToolCallWithRetryInput<T>): Promise<{ data: T; usage?: CompletionUsage }> {
   const first = await attemptToolCall({
@@ -236,6 +252,14 @@ export async function attemptToolCallWithRetry<T>({
         `the required detail or shortening the plan below its real shape.`,
     );
   }
+
+  // The retry produced valid JSON but still failed validation. Let the caller salvage it
+  // (e.g. clamp over-length text) instead of aborting the whole stage.
+  const recovered = recover?.(retry);
+  if (recovered !== null && recovered !== undefined) {
+    return { data: recovered, usage: retry.usage };
+  }
+
   throw retry.error;
 }
 
