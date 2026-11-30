@@ -48,6 +48,12 @@ The **DB schema is the target** (`packages/db/src/schema/*`). `@nexus/zod-schema
 
 - Backend tooling lives here: `drizzle.config.ts`, `drizzle/` (migrations), `src/seed.ts`, `infra/postgres-init/` (init SQL mounted by docker-compose).
 - Scripts: `db:generate` (`drizzle-kit generate`), `db:migrate`, `db:seed`. The root `db:generate|migrate|seed|reset` scripts tunnel here via `--filter=@nexus/api`.
+- **One PR, one migration.** Squash all migrations generated on a branch into one `drizzle/NNNN_*.sql` before committing:
+  1. Save any hand-written data fixups (e.g. `DELETE`/`UPDATE` needed before enum or `NOT NULL` changes).
+  2. Delete the extra `drizzle/NNNN_*.sql` + `meta/NNNN_snapshot.json`, and trim `meta/_journal.json` back to the previous migration.
+  3. `bun run generate` to produce one migration + snapshot for the net schema diff; resolve any column-rename prompt with "create column" for genuinely new columns.
+  4. Re-insert the data fixups in the correct order, then verify with `bun run reset`.
+  Never squash or edit a migration already merged to `main`.
 
 ## Infra files
 

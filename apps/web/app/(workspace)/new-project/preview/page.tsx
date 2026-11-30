@@ -1,7 +1,7 @@
 'use client';
 
 import type { KickoffPlanType } from '@nexus/types';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsRestoring, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,7 @@ import { ProjectResearchSources } from '@/components/project/ProjectResearchSour
 import { RegeneratePlanDialog } from '@/components/project/RegeneratePlanDialog';
 import { getCategoryMeta, getLevelMeta } from '@/components/onboarding/stepMeta';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useGetAiRun } from '@/hooks/useAi';
 import { useOnboardingDraft } from '@/hooks/useOnboardingDraft';
@@ -67,11 +68,25 @@ const MetricCard = ({ label, value, icon: Icon, tone }: MetricCardProps) => (
   </div>
 );
 
+const PreviewSkeleton = () => (
+  <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4">
+    <Skeleton className="h-8 w-52" />
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Skeleton className="h-16 rounded-card" />
+      <Skeleton className="h-16 rounded-card" />
+      <Skeleton className="h-16 rounded-card" />
+      <Skeleton className="h-16 rounded-card" />
+    </div>
+    <Skeleton className="h-72 rounded-card" />
+  </div>
+);
+
 export default function Page() {
-  const { data: onboarding } = useGetOnboarding();
+  const { data: onboarding, isLoading: isOnboardingLoading } = useGetOnboarding();
 
   const router = useRouter();
   const queryClient = useQueryClient();
+  const isRestoring = useIsRestoring();
 
   const [isRegenerateOpen, setIsRegenerateOpen] = useState(false);
   const [excludedTaskKeys, setExcludedTaskKeys] = useState<Set<string>>(() => new Set());
@@ -120,7 +135,21 @@ export default function Page() {
     setExcludedTaskKeys(new Set());
   }, [aiRun?.id]);
 
-  const kickoffPlanData = aiRun?.data;
+  const onboardingReady = !isRestoring && !isOnboardingLoading;
+  // A run only exists once onboarding was submitted, so its absence means the
+  // wizard is unfinished (or `null` — `completed` rows are filtered server-side).
+  const hasPreviewData = Boolean(onboarding?.aiRunId);
+
+  // Don't render an empty preview (with its disabled controls) when there's no
+  // plan behind it — send the user back to finish the onboarding instead.
+  useEffect(() => {
+    if (!onboardingReady || hasPreviewData) return;
+
+    router.replace('/new-project');
+  }, [onboardingReady, hasPreviewData, router]);
+
+  const kickoffPlanData =
+    aiRun?.aiTask === 'kickoff' ? (aiRun.data as KickoffPlanType | null) : undefined;
 
   const disabled = !projectId || !onboardingId || isCompletingOnboarding || isGenerating;
 
@@ -135,7 +164,7 @@ export default function Page() {
 
     await submitOnboarding({
       projectId,
-      onboardingId: onboarding.id,
+      onboardingId,
     });
   };
 
@@ -190,6 +219,11 @@ export default function Page() {
       plan,
     });
   };
+
+  if (!onboardingReady) return <PreviewSkeleton />;
+
+  // Redirect in flight — render nothing rather than a flash of empty preview.
+  if (!hasPreviewData) return null;
 
   if (isAiRunLoading || aiRun?.status === 'processing' || aiRun?.status === 'queued') {
     return (

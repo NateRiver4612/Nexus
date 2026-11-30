@@ -2,7 +2,7 @@ import { asc, eq, and, sql } from 'drizzle-orm';
 
 import {
   artifacts,
-  deliverables,
+  deliverablesProjectsAssignment,
   knowledgeSources,
   milestones,
   projectMembers,
@@ -91,7 +91,7 @@ const projectDetailsFields = {
   numOfCompletedTasks: sql<number>`(select count(*)::int from ${tasks} where ${tasks.projectId} = ${projects.id} and ${tasks.status} = 'completed')`,
   numOfMilestones: sql<number>`(select count(*)::int from ${milestones} where ${milestones.projectId} = ${projects.id})`,
   numOfArtifacts: sql<number>`(select count(*)::int from ${artifacts} where ${artifacts.projectId} = ${projects.id})`,
-  numOfDeliverables: sql<number>`(select count(*)::int from ${deliverables} where ${deliverables.projectId} = ${projects.id})`,
+  numOfDeliverables: sql<number>`(select count(*)::int from ${deliverablesProjectsAssignment} where ${deliverablesProjectsAssignment.projectId} = ${projects.id})`,
   numOfKnowledgeSources: sql<number>`(select count(*)::int from ${knowledgeSources} where ${knowledgeSources.projectId} = ${projects.id})`,
 };
 

@@ -56,7 +56,9 @@ export const SourceThumbnail = ({ source }: { source: KnowledgeSourceType }) => 
       src={thumbnail.data?.url}
       alt={source.name}
       isLoading={thumbnail.status === 'loading'}
-      className={cn('size-14 2xl:size-16 rounded', color)}
+      className={cn('size-10  rounded', color, {
+        'size-14 2xl:size-16': isThumbnailableMime(source.mimeType),
+      })}
       fallback={<FontAwesomeIcon icon={icon} color={color} size="xl" />}
     />
   );

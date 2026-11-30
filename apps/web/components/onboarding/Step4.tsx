@@ -43,6 +43,8 @@ type Step4Props = {
   active?: boolean;
   sourcesReady?: boolean;
   deliverableRunId?: string | null;
+  /** Project details changed after these deliverables were generated. */
+  outdated?: boolean;
   defaults?: Partial<OnboardingStep4InputType>;
   onSave: (data: OnboardingStep4InputType) => Promise<unknown>;
   onDraftChange?: (data: Partial<OnboardingStep4InputType>) => void;
@@ -90,6 +92,7 @@ export function Step4({
   active,
   sourcesReady,
   deliverableRunId,
+  outdated,
   defaults,
   onSave,
   onDraftChange,
@@ -307,6 +310,28 @@ export function Step4({
   return (
     <FormProvider {...form}>
       <div className="space-y-4 text-left">
+        {outdated && (
+          <div className="flex items-start justify-between gap-3 rounded-item border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <div className="flex items-start gap-2">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+              <p>
+                Your project details changed since these deliverables were generated, so they may be
+                outdated. Regenerate to get suggestions that match the latest inputs.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleRegenerate}
+              isLoading={suggestDeliverables.isPending}
+            >
+              <RotateCw className="size-3.5" />
+              Regenerate
+            </Button>
+          </div>
+        )}
+
         {runFailed && (
           <div className="flex items-start justify-between gap-3 rounded-item border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             <div className="flex items-start gap-2">

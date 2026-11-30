@@ -83,20 +83,6 @@ real project actually gets built: environment/scaffolding first, core functional
 testing and error handling, then polish/deployment — not just a reading list of topics. Include \
 at least one milestone that produces something runnable/demoable, not just "learned X".`,
 
-  marketing: `Approach this like a senior marketer mentoring someone launching their first \
-campaign, channel, or brand. Ground milestones in a real, measurable cycle: research/positioning \
-first, then content or campaign creation, then a launch step, then a review/iterate step based on \
-actual results — not a theory-only curriculum. Prefer tasks that produce something the user can \
-point to (a content calendar, a draft campaign, a set of published posts) over tasks that are \
-purely "study this concept".`,
-
-  finance: `Approach this like a knowledgeable analyst or advisor mentoring someone building real \
-financial literacy or a real financial project (e.g. a budget model, an investment thesis, a \
-small business plan). Be precise and conservative — do not generate specific investment advice, \
-tax guidance, or numeric recommendations; focus milestones on building the user's own analysis, \
-models, or understanding rather than telling them what to do with their money. Favor tasks that \
-produce a concrete artifact: a spreadsheet model, a budget, a documented analysis.`,
-
   research: `Approach this like an experienced researcher mentoring someone through a structured \
 inquiry — academic, market, or personal research. Shape milestones around a real research \
 process: define the question/scope, gather and organize sources, analyze findings, synthesize \
@@ -109,42 +95,22 @@ or habit, not a professional deliverable. Don't impose an "expert mentor" person
 structure. Favor a small number of milestones with clearly achievable tasks, and avoid generating \
 work that feels like a curriculum when the user just wants to make progress on something they \
 care about.`,
-
-  other: `The category wasn't specified precisely enough to apply domain-specific expertise. Rely \
-primarily on the user's own goal description to shape the plan — ask for more concrete tasks \
-grounded in what they actually wrote, rather than inventing generic best-practice structure for \
-an unspecified domain.`,
 };
 
 const DELIVERABLE_KIND_GUIDANCE: Record<string, string> = {
-  word_report: `Plan for a written report as one of the outputs — structure milestones so there's \
-a clear point where findings/work get synthesized into prose, not left as scattered notes.`,
-  financial_model: `Plan for a structured financial/numeric model as one of the outputs — include \
-a milestone for defining the model's inputs/assumptions before building it out, and a review step \
-before calling it done.`,
-  presentation: `Plan for a presentation as one of the outputs — include a milestone late in the \
-plan specifically for distilling the work into a small number of key points, not just reformatting \
-everything already done.`,
-  timeline: `Plan for a timeline as one of the outputs — keep the project's own milestones roughly \
-mappable to how the timeline will read, so producing it is mostly synthesis, not new work.`,
-  research_summary: `Plan for a research summary as one of the outputs — include a synthesis \
-milestone that distills findings, separate from the research-gathering milestones themselves.`,
-  meeting_notes: `This deliverable is usually a byproduct, not a milestone target — don't force a \
-dedicated milestone for it unless the user's goal clearly involves running/documenting meetings.`,
-  spreadsheet: `Plan for structured tabular output as one of the outputs — include a milestone for \
-defining what's being tracked/calculated before populating it.`,
+  report: `Plan for a written report as one of the outputs — structure milestones so there's a \
+clear point where findings/work get synthesized into prose, not left as scattered notes.`,
+  study_guide: `Plan for a study guide as one of the outputs — include a milestone that condenses \
+what was learned or built into a structured reference, separate from the work that produces it.`,
+  diagram: `Plan for a diagram as one of the outputs — include a milestone that captures the system, \
+workflow, or relationships visually once the underlying work is clear.`,
+  code: `Plan for runnable code as one of the outputs — include a milestone where the implementation \
+is assembled, run, and verified rather than left as isolated snippets.`,
 };
 
-export function buildDeliverableGuidance(
-  selected: { name: string; kind: string; isCustom: boolean }[],
-): string {
+export function buildDeliverableGuidance(selected: { name: string; kind: string }[]): string {
   const lines = selected
-    .map((d) =>
-      d.isCustom
-        ? `Custom deliverable requested: "${d.name}" — infer what this should contain from its name \
-and the user's goal description, and make sure at least one milestone produces it.`
-        : (DELIVERABLE_KIND_GUIDANCE[d.kind] ?? ''),
-    )
+    .map((d) => DELIVERABLE_KIND_GUIDANCE[d.kind] ?? '')
     .filter(Boolean);
 
   if (lines.length === 0) return '';

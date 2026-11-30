@@ -142,7 +142,6 @@ export const MilestoneDetail = ({
   index,
   isSelected,
   onToggleTask,
-  clampDescription,
   showHeader = true,
   scrollTasks = true,
   action,
@@ -169,12 +168,7 @@ export const MilestoneDetail = ({
             {milestone.title}
           </h3>
           {milestone.description && (
-            <p
-              className={cn(
-                'mt-1 text-sm leading-relaxed text-muted-foreground',
-                clampDescription && 'line-clamp-2',
-              )}
-            >
+            <p className={cn('mt-1 text-sm leading-relaxed text-muted-foreground')}>
               {milestone.description}
             </p>
           )}

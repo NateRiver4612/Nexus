@@ -50,9 +50,10 @@ steps 1–3 complete + all non-failed knowledge sources ready
   project and step 4 offers retry.
 - Regenerating replaces the project's previous generated rows and clears the old
   step-4 selection.
-- Saving any of steps 1–3 deletes that project's generated deliverables, clears
-  `deliverable_run`, and removes the step-4 selection. A still-running suggestion
-  job sees that it was superseded and writes nothing.
+- Saving steps 1–3 never deletes the generated deliverables or the selection. When
+  the saved inputs actually differ from what the current suggestions were based on,
+  step 4 flags them as possibly outdated and offers a regenerate — the user decides
+  whether to refresh.
 
 ## Level
 
