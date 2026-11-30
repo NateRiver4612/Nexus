@@ -38,8 +38,8 @@ export const artifactKeys = {
 
 export const deliverableKeys = {
   all: ['deliverables'] as const,
-  list: (projectId: string) => ['deliverables', 'list', projectId] as const,
-  assigned: (projectId: string) => ['deliverables', 'assigned', projectId] as const,
+  generated: (projectId: string) => ['deliverables', 'generated', projectId] as const,
+  selected: (projectId: string) => ['deliverables', 'selected', projectId] as const,
 };
 
 export const knowledgeKeys = {

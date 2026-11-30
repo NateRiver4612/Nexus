@@ -1,6 +1,6 @@
 // lib/hono-context.ts
 import type { Context } from 'hono';
-import type { artifacts, deliverables, projects, tasks } from '@nexus/db';
+import type { artifacts, projects, tasks } from '@nexus/db';
 import type { OnboardingDataType } from '@nexus/types';
 import type { AuthenticatedUser } from '../auth-middleware';
 import { InternalError } from '../errors';
@@ -10,7 +10,6 @@ declare module 'hono' {
     user: AuthenticatedUser;
     onboarding: OnboardingDataType;
     project: typeof projects.$inferSelect;
-    deliverable: typeof deliverables.$inferSelect;
     task: typeof tasks.$inferSelect;
     artifact: typeof artifacts.$inferSelect;
   }
@@ -31,6 +30,5 @@ export function createContextGetter<K extends keyof import('hono').ContextVariab
 export const getUser = createContextGetter('user');
 export const getOnboarding = createContextGetter('onboarding');
 export const getProject = createContextGetter('project');
-export const getDeliverable = createContextGetter('deliverable');
 export const getTask = createContextGetter('task');
 export const getArtifact = createContextGetter('artifact');

@@ -1,48 +1,59 @@
+import type { OnboardingStateType } from '@nexus/types';
+
 import {
   assignDeliverables,
-  createDeliverable,
-  deleteDeliverable,
   removeDeliverable,
-  getDeliverables,
-  getProjectDeliverables,
+  getGeneratedDeliverables,
+  getSelectedDeliverables,
+  suggestDeliverables,
+  updateDeliverable,
 } from '@/api/deliverables';
 
 import { createMutationHook } from '@/hooks/createMutation';
 import { createDetailQueryHook } from '@/hooks/createQuery';
-import { deliverableKeys } from './queryKeys';
+import { deliverableKeys, onboardingKeys } from './queryKeys';
 import { toastError } from '@/lib/toast';
 import { toast } from 'sonner';
 
-/** Available catalog — optional project scoping includes that project's own deliverables. */
-export const useGetDeliverables = createDetailQueryHook(getDeliverables, (projectId) =>
-  deliverableKeys.list(projectId ?? 'all'),
+/** Every generated deliverable for one project. */
+export const useGetGeneratedDeliverables = createDetailQueryHook(
+  getGeneratedDeliverables,
+  (projectId) => deliverableKeys.generated(projectId),
 );
 
 /** A project's selected deliverables. */
-export const useGetProjectDeliverables = createDetailQueryHook(
-  getProjectDeliverables,
-  (projectId) => deliverableKeys.assigned(projectId),
+export const useGetSelectedDeliverables = createDetailQueryHook(
+  getSelectedDeliverables,
+  (projectId) => deliverableKeys.selected(projectId),
 );
-
-export const useCreateDeliverable = createMutationHook(createDeliverable, (queryClient) => ({
-  onSuccess: (res) => {
-    queryClient.invalidateQueries({ queryKey: deliverableKeys.all });
-    toast.success(res.message);
-  },
-  onError: toastError,
-}));
 
 export const useAssignDeliverables = createMutationHook(assignDeliverables, (queryClient) => ({
   onSuccess: (res, variables) => {
-    queryClient.invalidateQueries({ queryKey: deliverableKeys.assigned(variables.projectId) });
+    queryClient.invalidateQueries({ queryKey: deliverableKeys.selected(variables.projectId) });
     toast.success(res.message);
   },
   onError: toastError,
 }));
 
-export const useDeleteDeliverable = createMutationHook(deleteDeliverable, (queryClient) => ({
-  onSuccess: (res) => {
-    queryClient.invalidateQueries({ queryKey: deliverableKeys.all });
+export const useSuggestDeliverables = createMutationHook(
+  (input: { projectId: string; onboardingId: string }) => suggestDeliverables(input),
+  (queryClient) => ({
+    onSuccess: (res, variables) => {
+      queryClient.setQueryData<OnboardingStateType | null>(onboardingKeys.all, (prev) =>
+        prev ? { ...prev, deliverableRunId: res.runId } : prev,
+      );
+      queryClient.invalidateQueries({
+        queryKey: deliverableKeys.generated(variables.projectId),
+      });
+    },
+    onError: toastError,
+  }),
+);
+
+export const useUpdateDeliverable = createMutationHook(updateDeliverable, (queryClient) => ({
+  onSuccess: (res, variables) => {
+    queryClient.invalidateQueries({ queryKey: deliverableKeys.generated(variables.projectId) });
+    queryClient.invalidateQueries({ queryKey: deliverableKeys.selected(variables.projectId) });
     toast.success(res.message);
   },
   onError: toastError,
@@ -50,7 +61,7 @@ export const useDeleteDeliverable = createMutationHook(deleteDeliverable, (query
 
 export const useRemoveDeliverable = createMutationHook(removeDeliverable, (queryClient) => ({
   onSuccess: (res, variables) => {
-    queryClient.invalidateQueries({ queryKey: deliverableKeys.assigned(variables.projectId) });
+    queryClient.invalidateQueries({ queryKey: deliverableKeys.selected(variables.projectId) });
     toast.success(res.message);
   },
   onError: toastError,

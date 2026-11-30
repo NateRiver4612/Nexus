@@ -106,6 +106,8 @@ export function Onboarding() {
   const mergedData = { ...onboarding?.stepData, ...draftStepData };
 
   const activeSources = (sources ?? []).filter((source) => source.status !== 'failed');
+  const sourcesReady =
+    activeSources.length > 0 && activeSources.every((source) => source.status === 'ready');
   const deliverables = mergedData.step4?.deliverables ?? [];
 
   const completion: StepCompletion = {
@@ -258,6 +260,11 @@ export function Onboarding() {
       key="deliverables"
       ref={deliverablesRef}
       projectId={projectId}
+      onboardingId={onboarding?.id}
+      category={mergedData.step1?.category}
+      active={step === 3}
+      sourcesReady={sourcesReady}
+      deliverableRunId={onboarding?.deliverableRunId}
       defaults={mergedData.step4}
       onSave={async (data) => {
         await saveStep({ step: 4, data });

@@ -1,6 +1,7 @@
-import { projectOnboarding, type Db } from '@nexus/db';
+import { deliverables, projectOnboarding, type Db } from '@nexus/db';
 import type { OnboardingStateType, UpdateOnboardingInputType } from '@nexus/types';
 import { slugify } from '@nexus/shared-helpers';
+import { eq } from 'drizzle-orm';
 
 import { ensure, ValidationError } from '../../errors';
 import { toProjectCategory } from '../../helpers';
@@ -56,13 +57,23 @@ export const OnboardingService = (db: Db) => {
           });
         }
 
+        // Any change to the inputs a suggestion was based on invalidates that
+        // suggestion run, its generated rows, and the old step-4 selection.
+        const invalidateSuggestions = step <= 3;
         const prev = (existing.stepData ?? {}) as Record<string, unknown>;
+        const nextStepData = { ...prev, [key]: input.data };
+
+        if (invalidateSuggestions) {
+          delete nextStepData.step4;
+          await tx.delete(deliverables).where(eq(deliverables.projectId, projectId));
+        }
 
         const updatedOnboarding = await txOnboardingRepository.update(existing.id, {
           step: input.step,
           projectId,
           status: 'in_progress',
-          stepData: { ...prev, [key]: input.data },
+          deliverableRun: invalidateSuggestions ? null : existing.deliverableRun,
+          stepData: nextStepData,
         });
 
         return updatedOnboarding!;
@@ -104,6 +115,7 @@ function toOnboardingView(row: OnboardingRow): OnboardingStateType {
     step: row.step,
     projectId: row.projectId,
     aiRunId: row.aiRun,
+    deliverableRunId: row.deliverableRun,
     stepData: (row.stepData ?? {}) as OnboardingStateType['stepData'],
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -5,6 +5,7 @@ import type { OnboardingDataType } from '@nexus/types';
 export const AI_QUEUE = 'ai-generation';
 export const AI_QUEUE_ARTIFACT_GENERATION = 'artifact-generation';
 export const AI_QUEUE_KICKOFF = 'kickoff';
+export const AI_QUEUE_DELIVERABLE_SUGGESTIONS = 'deliverable-suggestion';
 
 export type AIKickoffJob = {
   jobId: string;

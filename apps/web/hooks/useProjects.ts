@@ -19,7 +19,7 @@ import {
   updateProject,
 } from '@/api/projects';
 
-import { onboardingKeys, plannerKeys, projectKeys } from './queryKeys';
+import { deliverableKeys, onboardingKeys, plannerKeys, projectKeys } from './queryKeys';
 import { createMutationHook } from '@/hooks/createMutation';
 import { createDetailQueryHook, createQueryHook } from '@/hooks/createQuery';
 import { toastError } from '@/lib/toast';
@@ -54,7 +54,16 @@ export const useSaveOnboardingStep = () => {
 
   return useMutation({
     mutationFn: (input: UpdateOnboardingInputType) => saveOnboarding(input),
-    onSuccess: (data) => queryClient.setQueryData(onboardingKeys.all, data),
+    onSuccess: (data) => {
+      queryClient.setQueryData(onboardingKeys.all, data);
+
+      // Steps 1–3 invalidate generated suggestions server-side.
+      if (data.step <= 3) {
+        queryClient.invalidateQueries({
+          queryKey: deliverableKeys.generated(data.projectId),
+        });
+      }
+    },
   });
 };
 

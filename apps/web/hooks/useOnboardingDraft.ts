@@ -36,7 +36,7 @@ export function useOnboardingDraft() {
     enabled: false,
     initialData: emptyDraft,
     staleTime: Infinity, // never considered stale — there's no server to compare against
-    gcTime: Infinity, // never garbage-collected while the app is open
+    gcTime: Infinity, // never garbage-collected while the aselectedpp is open
   });
 
   const draft = data ?? emptyDraft;

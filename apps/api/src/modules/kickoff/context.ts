@@ -41,7 +41,7 @@ export async function buildKnowledgeContext({
 }: {
   db: Db;
   projectId: string;
-  stepData: OnboardingDataType;
+  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>;
 }): Promise<KnowledgeChunkGroup[]> {
   const knowledgeChunkService = KnowledgeChunkService(db);
 
@@ -87,7 +87,7 @@ async function searchWithFloorAndFill(
   knowledgeChunkService: KnowledgeChunkServiceType,
   projectId: string,
   sources: Array<{ id: string }>,
-  stepData: OnboardingDataType,
+  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
 ) {
   const pseudoQuery = buildPseudoQuery(stepData);
   if (!pseudoQuery) return [];
@@ -124,7 +124,9 @@ async function searchWithFloorAndFill(
   return [...floorChunks, ...fillChunks];
 }
 
-function buildPseudoQuery(stepData: OnboardingDataType): string | null {
+function buildPseudoQuery(
+  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
+): string | null {
   const { step1, step2 } = stepData;
   const parts = [step1?.name, step1?.description, step2?.context].filter(Boolean);
   return parts.length > 0 ? parts.join('. ') : null;

@@ -38,6 +38,7 @@ const MODELS: Record<AITaskType, string> = {
   research: 'deepseek-v4-pro',
   'artifact-generation': 'deepseek-v4-pro',
   'project-health': 'deepseek-v4-pro',
+  'deliverable-suggestion': 'deepseek-v4-flash',
 };
 
 export function modelForTask(task: AITaskType): string {

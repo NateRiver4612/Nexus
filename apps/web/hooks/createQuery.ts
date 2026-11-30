@@ -12,7 +12,7 @@ type QueryHookOptions<TFn extends AnyQueryFn> = Omit<
 
 /**
  * Mirrors the underlying query fn's own parameter requiredness: if `TFn`'s
- * param accepts `undefined` (optional arg, e.g. `getDeliverables(id?: string)`),
+ * param accepts `undefined` (optional arg, e.g. `getProjects(filter?: string)`),
  * `variables` stays optional here too. If `TFn` requires an argument
  * (`getKnowledgeSources(id: string)`), `variables` becomes a required key —
  * so hovering it shows `string`, not `string | undefined`, and omitting it

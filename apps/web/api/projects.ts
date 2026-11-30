@@ -49,10 +49,10 @@ export async function deleteProject(id: string): Promise<SuccessResponse<OkType>
   )) as SuccessResponse<OkType>;
 }
 
-export async function getOnboarding(): Promise<OnboardingStateType> {
+export async function getOnboarding(): Promise<OnboardingStateType | null> {
   return (await handleResponse(
     await apiClient.api.v1.projects.onboarding.$get(),
-  )) as OnboardingStateType;
+  )) as OnboardingStateType | null;
 }
 
 export async function saveOnboarding(
