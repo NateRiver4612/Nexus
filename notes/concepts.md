@@ -24,7 +24,7 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 2. [Schema-first API contract + typed end-to-end RPC](#2-schema-first-api-contract--typed-end-to-end-rpc)
 3. [Relational integrity and a normalized data model](#3-relational-integrity-and-a-normalized-data-model)
 
-**Data & consistency** 4. [ACID transactions](#4-acid-transactions) 5. [Pessimistic locking (`SELECT … FOR UPDATE`)](#5-pessimistic-locking-select--for-update) 6. [Append-only versioning with immutable blob keys](#6-append-only-versioning-with-immutable-blob-keys) 7. [Idempotency and job deduplication](#7-idempotency-and-job-deduplication)
+**Data & consistency** 4. [ACID transactions](#4-acid-transactions) 5. [Pessimistic locking (`SELECT … FOR UPDATE`)](#5-pessimistic-locking-select--for-update) 6. [Append-only versioning with immutable blob keys](#6-append-only-versioning-with-immutable-blob-keys) 7. [Idempotency, workflow steps, and job deduplication](#7-idempotency-workflow-steps-and-job-deduplication)
 
 **Asynchronous processing** 8. [Queue-based asynchronous processing](#8-queue-based-asynchronous-processing) 9. [Worker concurrency and distributed job locks](#9-worker-concurrency-and-distributed-job-locks) 10. [Retry with backoff, jitter, and failure classification](#10-retry-with-backoff-jitter-and-failure-classification) 11. [Checkpointing and resumability](#11-checkpointing-and-resumability) 12. [Timeouts, deadlines, and cancellation](#12-timeouts-deadlines-and-cancellation)
 
@@ -32,7 +32,7 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 
 **Realtime & resilience** 16. [Realtime updates: pub/sub, SSE, and polling fallback](#16-realtime-updates-pubsub-sse-and-polling-fallback) 17. [Resilience: graceful degradation, compensation, and error taxonomy](#17-resilience-graceful-degradation-compensation-and-error-taxonomy)
 
-**Security, AI & frontend** 18. [Security and access control](#18-security-and-access-control) 19. [AI orchestration](#19-ai-orchestration) 20. [Frontend data layer](#20-frontend-data-layer)
+**Security, AI & frontend** 18. [Security and access control](#18-security-and-access-control) 19. [AI orchestration](#19-ai-orchestration) 20. [Frontend data layer](#20-frontend-data-layer) 21. [Structured output (constrained generation)](#21-structured-output-constrained-generation) 22. [Corrective retry (error-feedback retry)](#22-corrective-retry-error-feedback-retry) 23. [Human-in-the-loop (HITL) approval](#23-human-in-the-loop-hitl-approval) 24. [Optimistic concurrency control (stale-write rejection)](#24-optimistic-concurrency-control-stale-write-rejection)
 
 ---
 
@@ -180,8 +180,10 @@ await db.transaction(async (tx) => {
 });
 ```
 
-_`apps/api/src/modules/tasks/service.ts:38-85`; other examples: `artifacts/service.ts:78-99`,
-`milestones/service.ts:30-40`, `ai/worker.ts:135-149`._
+_`apps/api/src/modules/tasks/service.ts:38-85`; other examples:
+`apps/api/src/modules/artifacts/service.ts:113-136`,
+`apps/api/src/modules/milestones/service.ts:30-40`, and
+`apps/api/src/modules/deliverables/worker.ts:45-108`._
 
 **Why it matters** — The transaction boundary is where "one logical operation" becomes real. It is also
 what lets the code use a single repository layer everywhere (#1).
@@ -221,8 +223,8 @@ const next = (await txRepository.latestVersionNumber(artifactId)) + 1;
 await txRepository.insertVersion({ id: versionId, artifactId, version: next, ... });
 ```
 
-_`apps/api/src/modules/artifacts/service.ts:136-151`; the lock itself is
-`SELECT … FOR UPDATE` in `repository.ts:25-37`._
+_`apps/api/src/modules/artifacts/service.ts:199-207`; the lock itself is
+`SELECT … FOR UPDATE` in `apps/api/src/modules/artifacts/repository.ts:70-77`._
 
 **Why it matters** — Concurrent edits need not be simultaneous to the millisecond: double-clicks, two
 tabs, retries, and AI writes easily overlap. The lock makes the invariant "version numbers are unique and
@@ -258,17 +260,20 @@ make cleanup a straightforward "delete every version key" operation.
 
 ---
 
-## 7. Idempotency and job deduplication
+## 7. Idempotency, workflow steps, and job deduplication
 
-**Concept** — Async jobs are keyed by a deterministic ID derived from the resource, so resubmitting the
-same work replaces (or skips) the prior job instead of processing it twice.
+**Concept** — Idempotency means repeating an operation leaves the same final state. Async workflows need it
+at two levels: a deterministic job ID dedupes _queueing_, and derived-key upserts/replaces make _writes_
+converge. Not every workflow step has this property — append-only steps don't.
 
-**Where** — Knowledge ingestion, AI kickoff, research.
+**Where** — Knowledge ingestion, AI kickoff, research, deliverables, chat.
 
-**Maps to** — `docs/backend-architecture.md` asynchronous operations (BullMQ).
+**Maps to** — `docs/backend-architecture.md` asynchronous operations (BullMQ); `docs/ai-architecture.md`
+workflow principles.
 
 **Example** — A user re-submits the same knowledge source. The producer removes the prior job and re-adds
-it under `jobId: ingest-${source.id}`; two workers never ingest the same source in parallel.
+it under `jobId: ingest-${source.id}`, so two workers never ingest the same source in parallel. The worker
+then replaces that source's chunks in one transaction, so a retry overwrites instead of appending.
 
 **Code**
 
@@ -283,11 +288,32 @@ await queue.add(name, data, {
 });
 ```
 
-_`apps/api/src/modules/knowledge/queues.ts:27-38`; same pattern in `ai/queues.ts:34-59` and
-`research/queues.ts:34-61`._
+_`apps/api/src/modules/knowledge/queues.ts:27-38`; same pattern in
+`apps/api/src/modules/ai/queues.ts:34-59` and `apps/api/src/modules/research/queues.ts:34-61`._
 
-**Why it matters** — Retries and user impatience are both normal. A deterministic `jobId` turns "maybe
-duplicate" into "at most one live job per resource".
+**Not every workflow step is idempotent.** Three levels, strongest to weakest:
+
+- **Idempotent (repeat converges)** — derived key + upsert/replace, or an absolute status set. Knowledge
+  chunk replace (`apps/api/src/modules/knowledge/service.ts:278-288`), storage cleanup
+  (`apps/api/src/modules/knowledge/worker.ts:28-30`), thumbnail overwrite
+  (`apps/api/src/thumbnails/index.ts:50-52`, `apps/api/src/thumbnails/queue.ts:33`), kickoff stage upsert
+  (`apps/api/src/modules/kickoff/repository.ts:36`), kickoff finalize
+  (`apps/api/src/modules/kickoff/worker.ts:106-122`), and same-reply artifact dedupe
+  (`apps/api/src/modules/ai/tools/createArtifact.ts:113-120`).
+- **Resume-safe, not idempotent (scoped to one `runId`)** — retrying the same run reuses saved work, but a
+  new run is a new side effect. Research (`apps/api/src/modules/research/stage.ts:147-183,303`), kickoff
+  checkpoints (`apps/api/src/modules/kickoff/generate/index.ts:85-106`), and the deliverable write
+  (`apps/api/src/modules/deliverables/worker.ts:71-82`).
+- **Not idempotent (append/insert per call)** —
+  `apps/api/src/modules/projects/routes/completeOnboarding.ts:72-127` (duplicates milestones/tasks), the
+  new-run POSTs (`apps/api/src/modules/projects/routes/submitOnboarding.ts:56-57`,
+  `apps/api/src/modules/projects/routes/suggestDeliverables.ts:76-77`,
+  `apps/api/src/modules/research/service.ts:107`), and
+  `apps/api/src/modules/ai/routes/postMessage.ts:142,338`.
+
+**Why it matters** — Retries and user impatience are normal. Job dedup gives at-most-once queueing;
+idempotent writes give at-least-once convergence. Append-only steps need a guard of their own (see #24),
+because a retry is not free.
 
 ---
 
@@ -327,7 +353,8 @@ responsive while doing AI-scale processing.
 **Concept** — Each worker declares how many jobs it runs at once, and BullMQ holds a per-job lock for
 `lockDuration`. A stalled worker's lock can be recovered, so jobs are neither lost nor double-run.
 
-**Where** — `knowledge/worker.ts`, `research/worker.ts`, `ai/worker.ts`.
+**Where** — `apps/api/src/modules/knowledge/worker.ts`, `apps/api/src/modules/research/worker.ts`,
+`apps/api/src/modules/ai/worker.ts`.
 
 **Maps to** — `docs/backend-architecture.md` asynchronous processing (workers).
 
@@ -343,8 +370,8 @@ new Worker(KNOWLEDGE_QUEUE, handler, {
 });
 ```
 
-_`apps/api/src/modules/knowledge/worker.ts:42`; `lockDuration` for long AI jobs:
-`research/worker.ts:83` and `ai/worker.ts:159` (5 minutes)._
+_`apps/api/src/modules/knowledge/worker.ts:46`; `lockDuration` for long AI jobs:
+`apps/api/src/modules/research/worker.ts:83` and `apps/api/src/modules/ai/worker.ts:43` (5 minutes)._
 
 **Why it matters** — Concurrency is a throughput knob, while the lock is a correctness guarantee. Tuning
 one without the other either starves the queue or duplicates work.
@@ -398,7 +425,9 @@ instead of re-calling (and re-paying for) the model.
 
 **Example** — Milestones generate successfully, then the summary call fails. On the BullMQ retry, the
 checkpoint supplies the milestones, so only the summary is regenerated. Research rows do the same with a
-saved `requestId`: a restart re-polls the existing paid request instead of submitting a new one.
+saved `requestId`: a restart re-polls the existing paid request instead of submitting a new one. Kickoff
+also splits milestones and summary into separate stages, so each has its own checkpoint and budget
+(`apps/api/src/modules/kickoff/generate/index.ts:81-112`).
 
 **Code**
 
@@ -415,7 +444,7 @@ if (!summary) summary = (await generateSummary(context, milestones)).summary;
 ```
 
 _`apps/api/src/modules/kickoff/generate/index.ts:85-106`; resume logic for research:
-`research/stage.ts:147-189`._
+`apps/api/src/modules/research/stage.ts:147-189`._
 
 **Why it matters** — A failure late in a multi-call workflow should cost one call, not the whole run.
 Checkpointing turns "retry" into "continue".
@@ -525,7 +554,8 @@ prevent "lost context" and "mixed old/new chunks" failure modes.
 **Concept** — The model is given a small, always-on project context, and anything deeper is fetched by
 tools. Every injected string is truncated to a budget so a single verbose field can't crowd out the rest.
 
-**Where** — `apps/api/src/modules/ai/chat/contextBuilder.ts`, tool results in `runChatLoop.ts`.
+**Where** — `apps/api/src/modules/ai/chat/contextBuilder.ts`, tool results in
+`apps/api/src/modules/ai/chat/runChatLoop.ts`.
 
 **Maps to** — `docs/ai-architecture.md` context/prompt principles; `docs/system-design.md` AI assistant.
 
@@ -545,7 +575,12 @@ lines.push(`Progress: ${project.progressPercentage}% (...)`);
 ```
 
 _`apps/api/src/modules/ai/chat/contextBuilder.ts:6-11,22-62`; tool results capped at 6000 chars in
-`runChatLoop.ts:16,217-220`._
+`apps/api/src/modules/ai/chat/runChatLoop.ts:16,233-235`._
+
+**Coverage note** — Kickoff retrieval uses a floor-and-fill policy instead of one global top-K: every
+source gets at least two chunks first, then the remaining budget is filled with the best chunks
+project-wide. A single large document can't starve a short brief out of the context.
+_`apps/api/src/modules/kickoff/context.ts:13-16,86-124`._
 
 **Why it matters** — Context is a finite budget. Bounded assembly keeps prompts predictable in cost and
 leaves room for the actual question.
@@ -731,3 +766,141 @@ _`apps/web/lib/providers.tsx:9-13,48-55`; key hierarchy in `hooks/queryKeys.ts`;
 
 **Why it matters** — A clear cache-key hierarchy makes invalidation precise and cheap. Persisting only
 what must survive a reload avoids stale server data in localStorage.
+
+---
+
+## 21. Structured output (constrained generation)
+
+**Concept** — The model is forced to answer through a typed schema instead of free prose. The schema both
+defines the tool and validates the result, and validation is the trust boundary: JSON Schema guides
+generation, Zod is what the application actually trusts.
+
+**Where** — Kickoff milestones/summary, research brief, deliverable suggestions.
+
+**Maps to** — `docs/ai-architecture.md` Structured Output (`:333-358`) and §27 principle 2
+(`:1136-1138`).
+
+**Example** — The model must call `generate_project_milestones`; its arguments are parsed (with
+`jsonrepair` for near-valid JSON) and checked by `kickoffMilestonesSchema` before any row is written.
+Positions are server-assigned from array order, so the model never has to emit derivable fields.
+
+**Code**
+
+```ts
+// apps/api/src/modules/kickoff/generate/toolCall.ts
+tool_choice: { type: 'function', function: { name: toolName } }, // forces the call
+// ...
+parsedArgs = JSON.parse(jsonrepair(toolCall.function.arguments));
+// ...
+const result = validateSchema.safeParse(parsedArgs);
+```
+
+_`apps/api/src/modules/kickoff/generate/toolCall.ts:92,125-131,151`; server-owned positions in
+`apps/api/src/modules/kickoff/generate/index.ts:49-61`._
+
+**Why it matters** — Prose parsing is brittle and lets malformed output reach the database. A forced schema
+plus one validation gate turns "the model said something" into "the model returned usable data".
+
+---
+
+## 22. Corrective retry (error-feedback retry)
+
+**Concept** — When output is structurally invalid, retry once with the exact failures fed back (field
+paths, messages, missing keys) and a larger token budget. This is a semantic retry bounded to one attempt,
+not the transient-infrastructure backoff in #10.
+
+**Where** — Shared kickoff tool-call helper; research brief.
+
+**Maps to** — `docs/ai-architecture.md` failure handling (`:900-921`): validate → retry if appropriate →
+fall back.
+
+**Example** — A response missing `dods` is retried with "missing required field(s):
+milestones.0.tasks.1.dods" plus the granularity rules. If the retry hits `finish_reason: 'length'`, the run
+fails with an actionable "split the scope" message; if the brief is merely over-length, it is clamped at a
+sentence boundary.
+
+**Code**
+
+```ts
+// apps/api/src/modules/kickoff/generate/toolCall.ts
+const correction = buildCorrection(first);
+const retry = await attemptToolCall({ messages: retryMessages, maxTokens: maxTokensRetry, ... });
+if (retry.finishReason === 'length') throw new Error(/* actionable token-limit message */);
+const recovered = recover?.(retry);
+```
+
+_`apps/api/src/modules/kickoff/generate/toolCall.ts:206-264`; salvage/clamp
+`apps/api/src/modules/kickoff/generate/researchBriefSalvage.ts:11,34`._
+
+**Why it matters** — Blind rerolls pay twice and often repeat the same mistake. Field-level feedback makes
+the second attempt targeted, while the single-retry cap prevents endless repair loops.
+
+---
+
+## 23. Human-in-the-loop (HITL) approval
+
+**Concept** — AI produces drafts; a human reviews and approves; only then does the application write
+authoritative domain rows. The model never commits state.
+
+**Where** — AI Project Kickoff draft → commit.
+
+**Maps to** — `docs/ai-architecture.md` §27 principles 3–4 ("AI suggests, application executes";
+"human-in-the-loop") and the kickoff implementation note (`:514`).
+
+**Example** — Kickoff stores its plan on `ai_runs`/`project_onboarding`. Nothing creates `milestones` or
+`tasks` until the user calls `completeOnboarding`, which is the single code path allowed to write them.
+
+**Code**
+
+```ts
+// apps/api/src/modules/projects/routes/completeOnboarding.ts
+await db.transaction(async (tx) => {
+  const [createdMilestone] = await tx.insert(milestones).values(/* ... */).returning();
+  // tasks, steps, dods ...
+});
+```
+
+_`apps/api/src/modules/projects/routes/completeOnboarding.ts:67-72`; the draft-producing worker is
+`apps/api/src/modules/kickoff/worker.ts:108-122`._
+
+**Why it matters** — Model output is probabilistic; approval is the point where a suggestion becomes
+durable state. Keeping one commit path makes that boundary auditable and prevents the AI from silently
+mutating the project.
+
+---
+
+## 24. Optimistic concurrency control (stale-write rejection)
+
+**Concept** — A writer records the version token it read and applies its write only if the stored token
+still matches; otherwise the write is rejected. This is not BullMQ's `lockDuration` — that lock only
+guarantees one worker owns the job. Here the concern is newer data, so no DB row lock is held while the
+multi-minute LLM call runs.
+
+**Where** — Deliverable-suggestion run writing back to onboarding.
+
+**Maps to** — General concurrency-control concept; complements the pessimistic lock in #5.
+
+**Example** — Each suggestion run is stored as `project_onboarding.deliverableRun`. A newer submit
+overwrites that token. When an older run finishes, its transaction sees `deliverableRun !== runId`, marks
+itself "Superseded by newer onboarding inputs", and skips deleting/replacing deliverables.
+
+**Code**
+
+```ts
+// apps/api/src/modules/deliverables/worker.ts
+if (!onboarding || onboarding.deliverableRun !== runId) {
+  await tx
+    .update(aiRuns)
+    .set({ status: 'failed', errorMessage: 'Superseded by newer onboarding inputs.' })
+    .where(eq(aiRuns.id, runId));
+  return false;
+}
+```
+
+_`apps/api/src/modules/deliverables/worker.ts:55-67`; token written at
+`apps/api/src/modules/projects/routes/suggestDeliverables.ts:91`; job lock at
+`apps/api/src/modules/ai/worker.ts:40-44`._
+
+**Why it matters** — BullMQ's `lockDuration` only guards job ownership; it says nothing about newer data
+superseding the run. The optimistic token check closes that write-time race without holding a DB row lock
+across the LLM call.
