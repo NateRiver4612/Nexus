@@ -239,6 +239,13 @@
       "when": 1795623966922,
       "tag": "0033_wet_black_knight",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796027560915,
+      "tag": "0034_spotty_gladiator",
+      "breakpoints": true
     }
   ]
 }

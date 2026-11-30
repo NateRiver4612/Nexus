@@ -465,7 +465,7 @@ Goal
 Category
 Level (beginner | intermediate | advanced)
 Deliverable intent
-Deliverables (preset or custom, multi-select)
+Deliverables (AI-generated, multi-select)
 Knowledge sources (optional — files/links/YouTube/text)
 ```
 
@@ -634,7 +634,7 @@ presentation.pptx
 
 This is much more reliable than asking an LLM to directly produce a binary file.
 
-**Implementation note:** current scope is a single markdown deliverable — one generation call, no orchestration framework needed. As deliverable formats expand (per the `deliverable_kind` presets — word report, financial model, presentation, timeline, spreadsheet), most of these still fit "gather context → one generation call → hand structured content to the matching file generator" as plain sequential code. LangGraph is only justified for a specific artifact type if its generation needs a genuine re-plan loop (e.g. a generated structure fails validation in a way that calls for reasoning about _why_, not just retrying) — decide per artifact type when it's built, not as a blanket rule for "artifact generation."
+**Implementation note:** current scope is a single markdown deliverable — one generation call, no orchestration framework needed. AI-generated deliverables map to the supported artifact kinds (`report`, `study_guide`, `diagram`, `code`), so most still fit "gather context → one generation call → hand structured content to the matching file generator" as plain sequential code. LangGraph is only justified for a specific artifact type if its generation needs a genuine re-plan loop (e.g. a generated structure fails validation in a way that calls for reasoning about _why_, not just retrying) — decide per artifact type when it's built, not as a blanket rule for "artifact generation."
 
 ---
 

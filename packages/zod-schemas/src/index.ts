@@ -1,5 +1,6 @@
 export * from './ai';
 export * from './artifacts';
+export * from './categories';
 export * from './common';
 export * from './deliverables';
 export * from './knowledge';

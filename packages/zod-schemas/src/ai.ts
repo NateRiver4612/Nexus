@@ -1,6 +1,7 @@
 import { z } from '@hono/zod-openapi';
 
 import { idSchema, timestampSchema } from './common';
+import { deliverableSuggestionsSchema } from './deliverables';
 import { kickoffPlanSchema } from './planner';
 import { chatArtifactTypeSchema } from './artifacts';
 import { ACCEPTED_UPLOAD_TYPES, MAX_FILE_SIZE } from './constants';
@@ -14,6 +15,7 @@ export const aiTaskEnum = z.enum([
   'research',
   'artifact-generation',
   'project-health',
+  'deliverable-suggestion',
 ]);
 
 /** Coarse progress within a run — the DTO twin of the `ai_run_stage` DB enum. */
@@ -21,6 +23,7 @@ export const runStageEnum = z.enum([
   'researching',
   'drafting_milestones',
   'drafting_summary',
+  'suggesting_deliverables',
   'gathering_context',
   'drafting_artifact',
   'rendering_artifact',
@@ -37,15 +40,21 @@ export const runStageEnum = z.enum([
  */
 const aiTaskResultSchemas = {
   kickoff: kickoffPlanSchema.nullable(),
+  'deliverable-suggestion': deliverableSuggestionsSchema.nullable(),
 };
 
 export const aiTaskDataSchema = z.discriminatedUnion('aiTask', [
   z.object({ aiTask: z.literal('kickoff'), data: aiTaskResultSchemas.kickoff }),
+  z.object({
+    aiTask: z.literal('deliverable-suggestion'),
+    data: aiTaskResultSchemas['deliverable-suggestion'],
+  }),
 ]);
 
 /** Union of every task's result shape — what `aiRun.data` holds. */
 export const aiRunDataSchema: z.ZodType<z.output<typeof aiTaskDataSchema>['data']> = z.union([
   aiTaskResultSchemas.kickoff,
+  aiTaskResultSchemas['deliverable-suggestion'],
 ]);
 
 export const aiSuggestionSchema = z
