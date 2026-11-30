@@ -125,13 +125,7 @@ export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoff
 }
 
 /** Kickoff completion is what advances onboarding; other AI jobs don't touch it. */
-export async function advanceKickoffOnComplete({
-  db,
-  job,
-}: {
-  db: Db;
-  job: Job<AIKickoffJob>;
-}) {
+export async function advanceKickoffOnComplete({ db, job }: { db: Db; job: Job<AIKickoffJob> }) {
   await db
     .update(projectOnboarding)
     .set({

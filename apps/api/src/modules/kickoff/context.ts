@@ -124,9 +124,7 @@ async function searchWithFloorAndFill(
   return [...floorChunks, ...fillChunks];
 }
 
-function buildPseudoQuery(
-  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
-): string | null {
+function buildPseudoQuery(stepData: Pick<OnboardingDataType, 'step1' | 'step2'>): string | null {
   const { step1, step2 } = stepData;
   const parts = [step1?.name, step1?.description, step2?.context].filter(Boolean);
   return parts.length > 0 ? parts.join('. ') : null;

@@ -53,7 +53,7 @@ The **DB schema is the target** (`packages/db/src/schema/*`). `@nexus/zod-schema
   2. Delete the extra `drizzle/NNNN_*.sql` + `meta/NNNN_snapshot.json`, and trim `meta/_journal.json` back to the previous migration.
   3. `bun run generate` to produce one migration + snapshot for the net schema diff; resolve any column-rename prompt with "create column" for genuinely new columns.
   4. Re-insert the data fixups in the correct order, then verify with `bun run reset`.
-  Never squash or edit a migration already merged to `main`.
+     Never squash or edit a migration already merged to `main`.
 
 ## Infra files
 

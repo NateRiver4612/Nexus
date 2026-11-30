@@ -109,9 +109,7 @@ is assembled, run, and verified rather than left as isolated snippets.`,
 };
 
 export function buildDeliverableGuidance(selected: { name: string; kind: string }[]): string {
-  const lines = selected
-    .map((d) => DELIVERABLE_KIND_GUIDANCE[d.kind] ?? '')
-    .filter(Boolean);
+  const lines = selected.map((d) => DELIVERABLE_KIND_GUIDANCE[d.kind] ?? '').filter(Boolean);
 
   if (lines.length === 0) return '';
   return `The user wants the following deliverables produced by the end of this project:\n${lines.join('\n')}`;
