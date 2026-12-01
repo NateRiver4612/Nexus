@@ -52,9 +52,10 @@ export const artifacts = pgTable(
     projectId: uuid('project_id')
       .notNull()
       .references(() => projects.id, { onDelete: 'cascade' }),
-    conversationId: uuid('conversation_id')
-      .notNull()
-      .references(() => conversations.id, { onDelete: 'cascade' }),
+    // Null for deliverable artifacts, which are project-scoped and survive chat deletion.
+    conversationId: uuid('conversation_id').references(() => conversations.id, {
+      onDelete: 'cascade',
+    }),
     name: varchar('name', { length: 255 }).notNull(),
     type: artifactType('type').notNull(),
     status: artifactStatus('status').notNull().default('queued'),

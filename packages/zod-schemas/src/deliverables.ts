@@ -7,6 +7,14 @@ export const deliverableKinds = ['report', 'study_guide', 'diagram', 'code'] as 
 
 export const deliverableKindSchema = z.enum(deliverableKinds);
 
+/**
+ * Derived state shown on a deliverable card: `suggested` before any artifact exists,
+ * otherwise the linked artifact's own status.
+ */
+export const deliverableStatuses = ['suggested', 'queued', 'generating', 'ready', 'failed'] as const;
+
+export const deliverableStatusSchema = z.enum(deliverableStatuses);
+
 export const deliverableSchema = z
   .object({
     id: idSchema,
@@ -17,6 +25,9 @@ export const deliverableSchema = z
       example: 'Architecture, constraints, alternatives, and key decisions',
     }),
     kind: deliverableKindSchema,
+    /** The artifact generated from this deliverable; null until it has been generated. */
+    artifactId: idSchema.nullable(),
+    status: deliverableStatusSchema,
     ...timestampSchema,
   })
   .openapi('Deliverable');

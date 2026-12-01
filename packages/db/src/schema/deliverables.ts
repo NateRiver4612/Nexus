@@ -9,6 +9,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
+import { artifacts } from './artifacts';
 import { idColumn, timestamps } from './columns';
 import { projectCategory, projects } from './projects';
 
@@ -34,6 +35,8 @@ export const deliverables = pgTable(
     name: varchar('name', { length: 255 }).notNull(),
     description: text('description').notNull(),
     kind: deliverableKind('kind').notNull(),
+    // The artifact this deliverable was generated into; null until first generation.
+    artifactId: uuid('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
     ...timestamps,
   },
   (table) => [
