@@ -53,6 +53,8 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().default(''),
   GOOGLE_CLIENT_SECRET: z.string().default(''),
   TAVILY_API_KEY: z.string().default(''),
+  // Optional GitHub token; raises the REST API rate limit. Public reads work without it.
+  GITHUB_TOKEN: z.string().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
