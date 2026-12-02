@@ -3,8 +3,8 @@
 import { createContext, useContext } from 'react';
 
 export type ChatSendContextType = {
-  /** Sends text as the next user message. */
-  send: (content: string) => void;
+  /** Sends text as the next user message, optionally targeting a deliverable to generate. */
+  send: (content: string, deliverableId?: string) => void;
   /** True while a reply is streaming, so cards wait for the turn to finish. */
   disabled: boolean;
 };

@@ -2,7 +2,7 @@ import { projectOnboarding, type Db } from '@nexus/db';
 import type { OnboardingStateType, UpdateOnboardingInputType } from '@nexus/types';
 import { slugify } from '@nexus/shared-helpers';
 
-import { ensure, ValidationError } from '../../errors';
+import { ConflictError, ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { toProjectCategory } from '../../helpers';
 import { ensureWorkspace, ProjectService } from '../projects/service';
 import { OnboardingRepository } from './repository';
@@ -15,6 +15,36 @@ export const OnboardingService = (db: Db) => {
   async function getOnboarding(userId: string): Promise<OnboardingStateType | null> {
     const row = await onboardingRepository.getByUserId(userId);
     return row ? toOnboardingView(row) : null;
+  }
+
+  /**
+   * Returns a submitted onboarding to the editable state when the user goes back to the
+   * wizard. A completed onboarding is final and can't be reopened. Idempotent.
+   */
+  async function reopenOnboarding({
+    userId,
+    projectId,
+    onboardingId,
+  }: {
+    userId: string;
+    projectId: string;
+    onboardingId: string;
+  }): Promise<OnboardingStateType> {
+    const row = ensureExists(
+      await onboardingRepository.getById(onboardingId),
+      NotFoundError('Onboarding not found for this project.'),
+    );
+
+    ensure(
+      row.userId === userId && row.projectId === projectId,
+      NotFoundError('Onboarding not found for this project.'),
+    );
+    ensure(row.status !== 'completed', ConflictError('Onboarding is already complete.'));
+
+    if (row.status === 'in_progress') return toOnboardingView(row);
+
+    const updated = await onboardingRepository.update(row.id, { status: 'in_progress' });
+    return toOnboardingView(updated ?? row);
   }
 
   async function saveOnboarding({
@@ -98,6 +128,7 @@ export const OnboardingService = (db: Db) => {
   return {
     getOnboarding,
     saveOnboarding,
+    reopenOnboarding,
   };
 };
 

@@ -44,11 +44,16 @@ function ChatPanelImpl({
   projectId,
   conversationId,
   onOpenArtifact,
+  initialMessage,
+  onInitialMessageSent,
 }: {
   projectId: string;
   conversationId: string;
   /** Opens the artifact panel (both on card click and when the assistant saves one). */
   onOpenArtifact?: (artifact: ArtifactRefType) => void;
+  /** A message to send once on mount, e.g. "Generate X" from a deliverable card. */
+  initialMessage?: { content: string; deliverableId?: string };
+  onInitialMessageSent?: () => void;
 }) {
   const { data, isLoading } = useGetMessages({
     variables: { conversationId },
@@ -74,9 +79,21 @@ function ChatPanelImpl({
   const isUploading = attachments.some((attachment) => attachment.status === 'uploading');
 
   const chatSend = useMemo(
-    () => ({ send: (content: string) => void send(content), disabled: isStreaming }),
+    () => ({
+      send: (content: string, deliverableId?: string) => void send(content, [], deliverableId),
+      disabled: isStreaming,
+    }),
     [send, isStreaming],
   );
+
+  // Send a deep-linked message ("Generate X") exactly once for this thread.
+  const sentInitialRef = useRef(false);
+  useEffect(() => {
+    if (!initialMessage || sentInitialRef.current) return;
+    sentInitialRef.current = true;
+    void send(initialMessage.content, [], initialMessage.deliverableId);
+    onInitialMessageSent?.();
+  }, [initialMessage, send, onInitialMessageSent]);
 
   // A question card is answered once a later user message exists. `pending` is always newer
   // than the saved messages, so it counts as a later message for every saved card.

@@ -72,6 +72,9 @@ export const submitProjectOnboardingRoute = defineOpenAPIRoute({
         .update(projectOnboarding)
         .set({
           aiRun: aiRun.id,
+          // Mark submitted on submit (not only on generation success) so the preview can
+          // gate on `submitted` while the plan is still generating.
+          status: 'submitted',
           updatedAt: new Date(),
         })
         .where(eq(projectOnboarding.id, onboardingId));

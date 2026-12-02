@@ -6,8 +6,10 @@ export const projectKeys = {
 };
 
 export const onboardingKeys = {
-  all: ['projects', 'onboarding'] as const,
-  draft: ['projects', 'onboarding', 'draft'] as const,
+  // Kept outside the `projects` prefix so project-list invalidation (key `['projects']`)
+  // doesn't also refetch onboarding, including the completed row that the API filters out.
+  all: ['onboarding'] as const,
+  draft: ['onboarding', 'draft'] as const,
 };
 
 export const plannerKeys = {

@@ -177,7 +177,7 @@ export function useSendMessage({
   useEffect(() => () => controllerRef.current?.abort(), []);
 
   const send = useCallback(
-    async (content: string, attachments: ChatAttachmentType[] = []) => {
+    async (content: string, attachments: ChatAttachmentType[] = [], deliverableId?: string) => {
       if (controllerRef.current) return;
 
       const controller = new AbortController();
@@ -197,7 +197,11 @@ export function useSendMessage({
       try {
         for await (const event of streamMessage({
           conversationId,
-          input: { content, attachmentIds: attachments.map((attachment) => attachment.id) },
+          input: {
+            content,
+            attachmentIds: attachments.map((attachment) => attachment.id),
+            ...(deliverableId ? { deliverableId } : {}),
+          },
           signal: controller.signal,
         })) {
           if (event.type === 'text-delta') {

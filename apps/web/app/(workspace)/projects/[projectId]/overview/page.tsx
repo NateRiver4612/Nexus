@@ -1,10 +1,12 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
+import { Bot } from 'lucide-react';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 
+import ProjectDeliverables from '@/components/project/ProjectDeliverables';
 import ProjectGeneral from '@/components/project/ProjectGeneral';
 import ProjectMilestonesTasks, {
   type PlanMilestone,
@@ -13,6 +15,7 @@ import ProjectMilestonesTasks, {
 import ProjectResearchHub from '@/components/project/ProjectResearchHub';
 import ProjectSummary from '@/components/project/ProjectSummary';
 import { useGetAiRun } from '@/hooks/useAi';
+import { useGetSelectedDeliverables } from '@/hooks/useDeliverables';
 import { useGetMilestones, useUpdateMilestonesPositions } from '@/hooks/useMilestones';
 import { useGetProjectById } from '@/hooks/useProjects';
 import {
@@ -36,6 +39,10 @@ export default function Page() {
   });
 
   const { data: milestones, isLoading: isMilestonesLoading } = useGetMilestones({
+    variables: projectId,
+  });
+
+  const { data: deliverables, isLoading: isDeliverablesLoading } = useGetSelectedDeliverables({
     variables: projectId,
   });
 
@@ -154,6 +161,28 @@ export default function Page() {
         onActivateTask={handleActivateTask}
         onReopenTask={handleReopenTask}
       />
+
+      <section className="flex flex-col gap-4 rounded-card border border-border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-bold tracking-tight text-foreground">Deliverables</h2>
+            <span className="rounded-pill bg-muted px-2.5 py-0.5 text-xs font-bold text-muted-foreground">
+              {deliverables?.length ?? 0}{' '}
+              {(deliverables?.length ?? 0) === 1 ? 'Artifact' : 'Artifacts'}
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-pill border border-border bg-surface-secondary px-3 py-1 text-xs font-medium text-muted-foreground">
+            <Bot className="size-3.5" aria-hidden="true" />
+            Generated directly inside your{' '}
+            <span className="font-semibold text-foreground">AI Assistant Conversation</span>
+          </span>
+        </div>
+        <ProjectDeliverables
+          deliverables={deliverables ?? []}
+          isLoading={isDeliverablesLoading}
+          showActions
+        />
+      </section>
 
       <ProjectResearchHub
         history={researchHistory ?? []}
