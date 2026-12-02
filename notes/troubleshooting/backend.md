@@ -62,7 +62,7 @@ pages, so the result wasn't recognizable at thumbnail size.
 
 ### Fix
 
-Route spreadsheet MIME types to `spreadsheetToWebp` *before* the generic office branch. It parses
+Route spreadsheet MIME types to `spreadsheetToWebp` _before_ the generic office branch. It parses
 the first sheet with the same `xlsx` library the web preview uses and draws a small 8×5 grid card
 (SVG → WebP), skipping the PDF→canvas step entirely. A corrupt workbook logs and falls back to the
 generic card instead of failing. Word documents still go through Gotenberg → PDF → page 1.

@@ -1,14 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import {
-  BookOpen,
-  Code,
-  FileText,
-  Rocket,
-  Sprout,
-  User,
-  Workflow,
-  Wrench,
-} from 'lucide-react';
+import { BookOpen, Code, FileText, Rocket, Sprout, User, Workflow, Wrench } from 'lucide-react';
 
 export const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25MB — bigger than your avatar upload limit, docs are larger
 

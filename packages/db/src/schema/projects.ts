@@ -26,11 +26,7 @@ export const projectStatus = pgEnum('project_status', [
   'completed',
 ]);
 
-export const projectCategory = pgEnum('project_category', [
-  'engineering',
-  'research',
-  'personal',
-]);
+export const projectCategory = pgEnum('project_category', ['engineering', 'research', 'personal']);
 
 export const projectOnboardingStatus = pgEnum('project_onboarding_status', [
   'in_progress',

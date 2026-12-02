@@ -1,6 +1,6 @@
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import type { ResearchBriefType } from '@nexus/types';
-import { researchBriefSchema } from '@nexus/zod-schemas';
+import { RESEARCH_BRIEF_LIMITS, researchBriefSchema } from '@nexus/zod-schemas';
 
 import { env } from '../../../env';
 import {
@@ -10,6 +10,7 @@ import {
   type ResearchBriefContext,
 } from '../prompts';
 import { attemptToolCallWithRetry, type AttemptToolCallFailure } from './toolCall';
+import { salvageResearchBrief } from './researchBriefSalvage';
 import type { ChatMessage } from '../../ai/types';
 
 export const RESEARCH_BRIEF_TOOL_NAME = 'build_research_brief';
@@ -20,17 +21,38 @@ export const BRIEF_MAX_TOKENS_RETRY = 3000;
 
 export type ResearchBriefResult = { brief: string; usage?: CompletionUsage };
 
+/** Renders the previous attempt's section text so the retry can shorten it precisely. */
+function describePreviousBrief(parsedArgs: unknown): string | null {
+  if (!parsedArgs || typeof parsedArgs !== 'object') return null;
+
+  const args = parsedArgs as Record<string, unknown>;
+  const sections = (['objective', 'known', 'scope'] as const)
+    .filter((key) => typeof args[key] === 'string')
+    .map((key) => `${key}: ${(args[key] as string).trim()}`);
+
+  return sections.length > 0 ? sections.join('\n') : null;
+}
+
 function buildResearchBriefCorrection({
   issues = [],
   missingKeys = [],
+  parsedArgs,
 }: AttemptToolCallFailure): string | null {
   if (issues.length > 0) {
+    const previous = describePreviousBrief(parsedArgs);
+    const limits =
+      `objective <=${RESEARCH_BRIEF_LIMITS.objective.max} chars, ` +
+      `known <=${RESEARCH_BRIEF_LIMITS.known.max} chars, ` +
+      `scope <=${RESEARCH_BRIEF_LIMITS.scope.max} chars`;
+
     return (
       `Your previous response failed validation. Fix exactly these issues and re-output the FULL object ` +
-      `(objective, known, scope). Hard limits: objective <=400 chars, known <=800 chars, scope <=900 ` +
-      `chars. If "scope" is over the limit, shorten it by dropping examples and repeated context while ` +
-      `keeping the in/out boundaries:\n` +
-      issues.map((issue) => `- ${issue}`).join('\n')
+      `(objective, known, scope). Hard limits: ${limits}. If "objective" is over the limit, compress it ` +
+      `to one direct sentence and move any supporting detail into "scope" — do not repeat the same ` +
+      `wording. If "scope" is over the limit, shorten it by dropping examples and repeated context ` +
+      `while keeping the in/out boundaries:\n` +
+      issues.map((issue) => `- ${issue}`).join('\n') +
+      (previous ? `\n\nYour previous response was:\n${previous}` : '')
     );
   }
 
@@ -72,6 +94,7 @@ export async function buildResearchBrief({
     model: env.AI_RESEARCH_MODEL,
     label: 'research brief generation',
     buildCorrection: buildResearchBriefCorrection,
+    recover: ({ parsedArgs }) => salvageResearchBrief(parsedArgs),
   });
 
   return { brief: composeResearchBrief(data, { today, sourceLimit }), usage };

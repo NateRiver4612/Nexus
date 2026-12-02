@@ -6,12 +6,12 @@ model, and the `level` input that scopes the generated plan.
 
 ## Steps
 
-| #   | Step                | Captures                          | Notes                                                                           |
-| --- | ------------------- | --------------------------------- | ------------------------------------------------------------------------------- |
-| 1   | Identity & category | `name`, `description`, `category` | Creates the draft project + `project_onboarding` row.                           |
-| 2   | Goal & track        | `context` (the goal), `level`     | `level` is **required** — it scopes the plan (see below).                       |
-| 3   | Knowledge sources   | knowledge sources                 | Files / links / YouTube / copied text — see `docs/knowledge-sources.md`.        |
-| 4   | Deliverables        | AI-suggested deliverables         | Generated from steps 1–3, editable/selectable, assigned to the project.         |
+| #   | Step                | Captures                          | Notes                                                                    |
+| --- | ------------------- | --------------------------------- | ------------------------------------------------------------------------ |
+| 1   | Identity & category | `name`, `description`, `category` | Creates the draft project + `project_onboarding` row.                    |
+| 2   | Goal & track        | `context` (the goal), `level`     | `level` is **required** — it scopes the plan (see below).                |
+| 3   | Knowledge sources   | knowledge sources                 | Files / links / YouTube / copied text — see `docs/knowledge-sources.md`. |
+| 4   | Deliverables        | AI-suggested deliverables         | Generated from steps 1–3, editable/selectable, assigned to the project.  |
 
 The four steps render as one connected, single-screen workflow: only the current
 step is expanded, and a sticky **live blueprint preview** on the right reviews

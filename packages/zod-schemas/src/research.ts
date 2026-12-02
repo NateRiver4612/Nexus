@@ -115,6 +115,16 @@ export const RESEARCH_DIGEST_OUTPUT_SCHEMA: Record<string, unknown> = (() => {
 })();
 
 /**
+ * Hard length budgets for the research-brief sections. Kept in one place so the schema,
+ * prompt, retry correction, and salvage clamp can't drift apart.
+ */
+export const RESEARCH_BRIEF_LIMITS = {
+  objective: { min: 20, max: 400 },
+  known: { max: 800 },
+  scope: { min: 10, max: 900 },
+} as const;
+
+/**
  * Structured output of the research-brief builder. Its `composeResearchBrief`
  * rendering becomes the string sent to the provider (`project_research.brief`).
  * These are the project-specific sections only — the desired output format and
@@ -122,11 +132,33 @@ export const RESEARCH_DIGEST_OUTPUT_SCHEMA: Record<string, unknown> = (() => {
  */
 export const researchBriefSchema = z.object({
   /** A clear, directional task statement — what to research. */
-  objective: z.string().min(20).max(400),
+  objective: z
+    .string()
+    .min(RESEARCH_BRIEF_LIMITS.objective.min)
+    .max(RESEARCH_BRIEF_LIMITS.objective.max)
+    .describe(
+      'What to research, as one direct sentence stating the task and direction — at most ' +
+        `${RESEARCH_BRIEF_LIMITS.objective.max} characters. Put supporting detail in "scope", not here.`,
+    ),
   /** Prior knowledge, assumptions, and decisions already made, so research doesn't repeat them. */
-  known: z.string().max(800).default(''),
+  known: z
+    .string()
+    .max(RESEARCH_BRIEF_LIMITS.known.max)
+    .default('')
+    .describe(
+      'Prior knowledge, assumptions, and decisions already made so research does not repeat ' +
+        `them — keep it short, at most ${RESEARCH_BRIEF_LIMITS.known.max} characters.`,
+    ),
   /** Explicit in/out boundaries; state that it's exploratory when the user wants discovery. */
-  scope: z.string().min(10).max(900),
+  scope: z
+    .string()
+    .min(RESEARCH_BRIEF_LIMITS.scope.min)
+    .max(RESEARCH_BRIEF_LIMITS.scope.max)
+    .describe(
+      'Explicit in/out boundaries for the research — at most ' +
+        `${RESEARCH_BRIEF_LIMITS.scope.max} characters. Move detail that does not fit the ` +
+        'objective here; say it is exploratory when the user wants discovery.',
+    ),
 });
 
 /**

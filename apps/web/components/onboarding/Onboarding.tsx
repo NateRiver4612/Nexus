@@ -72,8 +72,12 @@ export function Onboarding() {
 
   const projectId = onboarding?.projectId;
 
-  const { draft, setStep: setDraftStep, setStepData: setDraftStepData, setDeliverablesStale } =
-    useOnboardingDraft();
+  const {
+    draft,
+    setStep: setDraftStep,
+    setStepData: setDraftStepData,
+    setDeliverablesStale,
+  } = useOnboardingDraft();
   const { step: draftStep, stepData: draftStepData, deliverablesStale } = draft;
 
   const { data: sources } = useGetKnowledgeSources({ variables: projectId ?? '' });
@@ -240,10 +244,7 @@ export function Onboarding() {
 
   // Steps 1–3 feed the suggestion prompt. If the saved data actually changes while
   // deliverables exist, flag them as possibly outdated (we never delete them).
-  const markDeliverablesStaleIfChanged = (
-    key: 'step1' | 'step2' | 'step3',
-    data: unknown,
-  ) => {
+  const markDeliverablesStaleIfChanged = (key: 'step1' | 'step2' | 'step3', data: unknown) => {
     if (!onboarding?.deliverableRunId) return;
 
     const saved = onboarding.stepData?.[key];

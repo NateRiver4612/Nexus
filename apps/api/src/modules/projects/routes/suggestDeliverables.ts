@@ -58,10 +58,7 @@ export const suggestDeliverablesRoute = defineOpenAPIRoute({
       NotFoundError('Onboarding not found for this project.'),
     );
 
-    ensure(
-      onboarding.status === 'in_progress',
-      ConflictError('Onboarding is no longer editable.'),
-    );
+    ensure(onboarding.status === 'in_progress', ConflictError('Onboarding is no longer editable.'));
 
     const sources = await KnowledgeRepository(db).listSources(projectId);
     const activeSources = sources.filter((source) => source.status !== 'failed');
@@ -87,10 +84,7 @@ export const suggestDeliverablesRoute = defineOpenAPIRoute({
         })
         .returning();
 
-      const createdRun = ensureExists(
-        run,
-        InternalError('Failed to create the suggestion run.'),
-      );
+      const createdRun = ensureExists(run, InternalError('Failed to create the suggestion run.'));
 
       await tx
         .update(projectOnboarding)
