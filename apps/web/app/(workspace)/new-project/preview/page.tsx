@@ -1,6 +1,6 @@
 'use client';
 
-import type { KickoffPlanType } from '@nexus/types';
+import type { DeliverableType, KickoffPlanType } from '@nexus/types';
 import { useIsRestoring, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -15,11 +15,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { KickoffPlanList, kickoffTaskKey } from '@/components/KickoffPlanList';
 import AISummary from '@/components/project/AISummary';
 import { GenerationProgress } from '@/components/project/GenerationProgress';
+import { ProjectDeliverables } from '@/components/project/ProjectDeliverables';
 import { ProjectResearchSources } from '@/components/project/ProjectResearchSources';
 import { RegeneratePlanDialog } from '@/components/project/RegeneratePlanDialog';
 import { getCategoryMeta, getLevelMeta } from '@/components/onboarding/stepMeta';
@@ -27,10 +28,12 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useGetAiRun } from '@/hooks/useAi';
+import { useGetGeneratedDeliverables } from '@/hooks/useDeliverables';
 import { useOnboardingDraft } from '@/hooks/useOnboardingDraft';
 import {
   useCompleteProjectOnboarding,
   useGetOnboarding,
+  useReopenOnboarding,
   useSubmitProjectOnboarding,
 } from '@/hooks/useProjects';
 import { onboardingKeys, researchKeys } from '@/hooks/queryKeys';
@@ -90,17 +93,22 @@ export default function Page() {
 
   const [isRegenerateOpen, setIsRegenerateOpen] = useState(false);
   const [excludedTaskKeys, setExcludedTaskKeys] = useState<Set<string>>(() => new Set());
+  // Completion nulls the onboarding cache; without this guard the redirect effect below
+  // would bounce the user back to the wizard before the detail-page navigation commits.
+  const hasCompletedRef = useRef(false);
 
   const { mutate: completeOnboarding, isPending: isCompletingOnboarding } =
     useCompleteProjectOnboarding({
-      onSuccess() {
-        router.replace('/projects');
+      onSuccess(_, variables) {
+        router.replace(`/projects/${variables.projectId}/overview`);
 
         setTimeout(() => {
           clearDraft();
         }, 4000);
       },
-      onError() {},
+      onError() {
+        hasCompletedRef.current = false;
+      },
     });
 
   const runId = onboarding?.aiRunId ?? '';
@@ -115,6 +123,9 @@ export default function Page() {
     variables: projectId ?? '',
   });
 
+  const { data: generatedDeliverables, isLoading: isDeliverablesLoading } =
+    useGetGeneratedDeliverables({ variables: projectId ?? '' });
+
   const removeSource = useRemoveProjectResearchSource();
 
   // Research is finalized before plan generation, so once the run completes its
@@ -128,6 +139,7 @@ export default function Page() {
 
   const { clear: clearDraft } = useOnboardingDraft();
   const { mutateAsync: submitOnboarding, isPending: isGenerating } = useSubmitProjectOnboarding();
+  const { mutateAsync: reopenOnboarding } = useReopenOnboarding();
 
   // A regenerated plan is a new set of drafts, so stale position keys must not
   // keep tasks excluded in the replacement plan.
@@ -136,24 +148,34 @@ export default function Page() {
   }, [aiRun?.id]);
 
   const onboardingReady = !isRestoring && !isOnboardingLoading;
-  // A run only exists once onboarding was submitted, so its absence means the
-  // wizard is unfinished (or `null` — `completed` rows are filtered server-side).
-  const hasPreviewData = Boolean(onboarding?.aiRunId);
+  // Preview is only valid once the onboarding was submitted (a run exists and status is
+  // `submitted`). Otherwise — no submission, or reopened for editing — send the user back.
+  const canPreview = onboarding?.status === 'submitted' && Boolean(onboarding?.aiRunId);
 
   // Don't render an empty preview (with its disabled controls) when there's no
   // plan behind it — send the user back to finish the onboarding instead.
   useEffect(() => {
-    if (!onboardingReady || hasPreviewData) return;
+    if (!onboardingReady || canPreview || hasCompletedRef.current) return;
 
     router.replace('/new-project');
-  }, [onboardingReady, hasPreviewData, router]);
+  }, [onboardingReady, canPreview, router]);
 
   const kickoffPlanData =
     aiRun?.aiTask === 'kickoff' ? (aiRun.data as KickoffPlanType | null) : undefined;
 
   const disabled = !projectId || !onboardingId || isCompletingOnboarding || isGenerating;
 
-  const handleGoBack = () => {
+  // Going back to edit should return the onboarding to the editable state, otherwise the
+  // wizard's Step 4 regeneration hits the backend's "no longer editable" guard.
+  const handleGoBack = async () => {
+    if (projectId && onboardingId && onboarding?.status === 'submitted') {
+      try {
+        await reopenOnboarding({ projectId, onboardingId });
+      } catch {
+        // Best-effort: still navigate; saving a step reopens it anyway.
+      }
+    }
+
     router.replace('/new-project');
   };
 
@@ -179,7 +201,7 @@ export default function Page() {
         onboardingId,
       });
 
-      queryClient.setQueryData(onboardingKeys.all, (prev) =>
+      queryClient.setQueryData(onboardingKeys.all, (prev: any) =>
         prev ? { ...prev, aiRunId: runId } : prev,
       );
       setIsRegenerateOpen(false);
@@ -213,6 +235,8 @@ export default function Page() {
 
     if (plan.milestones.length === 0) return;
 
+    hasCompletedRef.current = true;
+
     completeOnboarding({
       projectId,
       onboardingId,
@@ -223,7 +247,7 @@ export default function Page() {
   if (!onboardingReady) return <PreviewSkeleton />;
 
   // Redirect in flight — render nothing rather than a flash of empty preview.
-  if (!hasPreviewData) return null;
+  if (!canPreview) return null;
 
   if (isAiRunLoading || aiRun?.status === 'processing' || aiRun?.status === 'queued') {
     return (
@@ -287,6 +311,17 @@ export default function Page() {
     0,
   );
   const sourceCount = projectResearch?.sources.length ?? 0;
+
+  // The wizard only persists the step-4 selection as ids, so map them back onto the
+  // generated rows (which carry the derived artifact status) in the user's chosen order.
+  const selectedDeliverableIds = onboarding?.stepData?.step4?.deliverables ?? [];
+  const generatedDeliverablesById = new Map(
+    (generatedDeliverables ?? []).map((deliverable) => [deliverable.id, deliverable]),
+  );
+  const selectedDeliverables = selectedDeliverableIds
+    .map((deliverable) => generatedDeliverablesById.get(deliverable.id))
+    .filter((deliverable): deliverable is DeliverableType => Boolean(deliverable));
+  const deliverableCount = selectedDeliverables.length;
   const totalMinutes = totalEstimatedMinutes(
     selectedMilestones.flatMap((milestone) => milestone.tasks),
   );
@@ -385,18 +420,24 @@ export default function Page() {
 
           <div className="flex min-w-0 flex-col gap-4 rounded-card border border-border bg-surface p-5 xl:h-full xl:min-h-0">
             <Tabs defaultValue="summary" className="flex min-h-0 flex-1 flex-col gap-0">
-              <TabsList className="grid h-auto w-full shrink-0 grid-cols-2 rounded-pill bg-surface-secondary p-1">
+              <TabsList className="grid h-auto w-full shrink-0 grid-cols-3 rounded-pill bg-surface-secondary p-1">
                 <TabsTrigger
                   value="summary"
                   className="rounded-pill py-2 text-xs font-bold data-[state=active]:bg-action data-[state=active]:text-action-foreground data-[state=active]:shadow-none"
                 >
-                  Summary &amp; Topics ({kickoffPlanData?.summary.keyTopics.length ?? 0})
+                  Summary ({kickoffPlanData?.summary.keyTopics.length ?? 0})
                 </TabsTrigger>
                 <TabsTrigger
                   value="sources"
                   className="rounded-pill py-2 text-xs font-bold data-[state=active]:bg-action data-[state=active]:text-action-foreground data-[state=active]:shadow-none"
                 >
-                  Grounded Sources ({sourceCount})
+                  Sources ({sourceCount})
+                </TabsTrigger>
+                <TabsTrigger
+                  value="deliverables"
+                  className="rounded-pill py-2 text-xs font-bold data-[state=active]:bg-action data-[state=active]:text-action-foreground data-[state=active]:shadow-none"
+                >
+                  Deliverables ({deliverableCount})
                 </TabsTrigger>
               </TabsList>
 
@@ -420,6 +461,16 @@ export default function Page() {
 
                     removeSource.mutate({ projectId, sourceUrl: source.url });
                   }}
+                />
+              </TabsContent>
+
+              <TabsContent
+                value="deliverables"
+                className="mt-4 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+              >
+                <ProjectDeliverables
+                  deliverables={selectedDeliverables}
+                  isLoading={isDeliverablesLoading}
                 />
               </TabsContent>
             </Tabs>

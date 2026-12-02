@@ -4,7 +4,7 @@ import { Topbar } from './Topbar';
 
 export const AppShell = ({ children }: { children: ReactNode }) => {
   return (
-    <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
+    <div className="app-shell flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
       <Topbar />
       {/* Main owns the default scroll region so every route fills exactly the viewport
           height; pages that need internal panes can opt out with their own overflow. */}

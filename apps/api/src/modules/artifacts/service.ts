@@ -28,8 +28,27 @@ export const MAX_ARTIFACT_CONTENT_BYTES = 1024 * 1024;
 
 export type ArtifactWriteResult = { artifact: ArtifactType; version: number };
 
-/** The client sends the conversation; the route supplies the project from its path. */
-type ArtifactCreateInput = CreateArtifactInputType & { projectId: string };
+/**
+ * The client sends the conversation; the route supplies the project from its path.
+ * `conversationId` is null for deliverable artifacts, which are not tied to a chat.
+ */
+type ArtifactCreateInput = Omit<CreateArtifactInputType, 'conversationId'> & {
+  conversationId: string | null;
+  projectId: string;
+  // Set when the artifact is generated for a deliverable; null for plain chat files.
+  deliverableId?: string | null;
+};
+
+/**
+ * Storage keys that may be deleted together with a conversation: only versions of artifacts the
+ * chat solely owns. A deliverable's artifact is project-scoped and outlives any one chat, so its
+ * keys must never be swept up when a conversation is deleted.
+ */
+export function selectConversationDeletionKeys(
+  rows: { storageKey: string; deliverableId: string | null }[],
+): string[] {
+  return rows.filter((row) => row.deliverableId === null).map((row) => row.storageKey);
+}
 
 export function ArtifactService(db: Db) {
   const repository = ArtifactRepository(db);
@@ -50,6 +69,7 @@ export function ArtifactService(db: Db) {
     const rows = await repository.insert({
       projectId: input.projectId,
       conversationId: input.conversationId,
+      deliverableId: input.deliverableId ?? null,
       name: input.name,
       type: input.type,
       createdBy: userId,
@@ -66,6 +86,24 @@ export function ArtifactService(db: Db) {
     name: string;
   }): Promise<ArtifactType | undefined> {
     const row = await repository.findByConversationAndName({ conversationId, name });
+    return row ? toView(row) : undefined;
+  }
+
+  /** The artifact generated for a deliverable, if one exists (unique per deliverable). */
+  async function findByDeliverable(deliverableId: string): Promise<ArtifactType | undefined> {
+    const row = await repository.findByDeliverable(deliverableId);
+    return row ? toView(row) : undefined;
+  }
+
+  /** The artifact generated for a project deliverable with this name, if any. */
+  async function findByDeliverableName({
+    projectId,
+    name,
+  }: {
+    projectId: string;
+    name: string;
+  }): Promise<ArtifactType | undefined> {
+    const row = await repository.findByDeliverableName({ projectId, name });
     return row ? toView(row) : undefined;
   }
 
@@ -117,6 +155,7 @@ export function ArtifactService(db: Db) {
           id: artifactId,
           projectId: input.projectId,
           conversationId: input.conversationId,
+          deliverableId: input.deliverableId ?? null,
           name: input.name,
           type: input.type,
           status: 'ready',
@@ -469,9 +508,16 @@ export function ArtifactService(db: Db) {
     await Promise.all(storageKeys.map((key) => discardObject(key)));
   }
 
-  /** Fetched before conversation deletion, while the artifact rows still exist. */
+  /** Fetched before conversation deletion, while the artifact rows still exist. Deliverable
+   *  artifacts are excluded so deleting a chat never removes them. */
   async function listStorageKeysByConversation(conversationId: string) {
-    return repository.listVersionStorageKeysByConversation(conversationId);
+    const rows = await repository.listVersionStorageKeysByConversation(conversationId);
+    return selectConversationDeletionKeys(rows);
+  }
+
+  /** Detaches this conversation's deliverable artifacts so the delete cascade spares them. */
+  async function detachDeliverableArtifacts(conversationId: string) {
+    await repository.detachDeliverableArtifactsFromConversation(conversationId);
   }
 
   /** Best-effort; a failed S3 delete must not block the conversation deletion. */
@@ -483,6 +529,8 @@ export function ArtifactService(db: Db) {
     list,
     create,
     findByName,
+    findByDeliverable,
+    findByDeliverableName,
     update,
     saveAttachment,
     createWithContent,
@@ -496,6 +544,7 @@ export function ArtifactService(db: Db) {
     listVersions,
     remove,
     listStorageKeysByConversation,
+    detachDeliverableArtifacts,
     removeStorageObjects,
   };
 }
@@ -561,6 +610,7 @@ function toView(row: Artifact): ArtifactType {
     id: row.id,
     projectId: row.projectId,
     conversationId: row.conversationId,
+    deliverableId: row.deliverableId,
     name: row.name,
     type: row.type,
     status: row.status,

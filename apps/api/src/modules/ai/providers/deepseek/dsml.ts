@@ -6,8 +6,8 @@ export type DsmlToolCall = { name: string; args: Record<string, unknown> };
 // DeepSeek V4 is supposed to stream tool calls in `delta.tool_calls`, but some streams leak them
 // into `content` as DSML (`<｜14731｜tool_calls>…`) — a provider-side parser/routing defect, more
 // frequent on Pro and with large arguments. This is a best-effort recovery path, not a supported
-// format. `14731` is the DSML token; servers sometimes spell it `DSML` and/or drop the fullwidth
-// bars, so the delimiter tolerates all three.
+// format. `14731` is the DSML token; servers sometimes spell it `DSML`, drop the fullwidth bars,
+// or double them (`<｜｜DSML｜｜tool_calls>`), so the delimiter tolerates any run of bars.
 //
 // Example — streamed content in, prose + parsed calls out:
 //   input:  'Saving it.\n\n<｜14731｜tool_calls><｜14731｜invoke name="create_artifact">' +
@@ -16,7 +16,7 @@ export type DsmlToolCall = { name: string; args: Record<string, unknown> };
 //           '</｜14731｜invoke></｜14731｜tool_calls>'
 //   text:   'Saving it.\n\n'
 //   calls:  [{ name: 'create_artifact', args: { name: 'brief.md', type: 'document' } }]
-const D = String.raw`[｜|]?(?:DSML|14731)[｜|]?`;
+const D = String.raw`[｜|]*(?:DSML|14731)[｜|]*`;
 const TAGS = String.raw`(?:tool_calls|function_calls|toolcalls|tool|calls)`;
 
 const OPEN_TAG = new RegExp(String.raw`<${D}\s*${TAGS}\s*>`);

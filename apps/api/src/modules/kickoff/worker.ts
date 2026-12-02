@@ -9,9 +9,9 @@ import { AIRepository } from '../ai/repository';
 import { getTavilyProvider } from '../ai/providers';
 import type { AIKickoffJob } from '../ai/queues';
 import { runResearch } from '../research/stage';
-import { buildKnowledgeContext } from './context';
+import { buildKnowledgeContext, buildKnowledgeQuery } from './context';
 import { generateKickoffPlan, type KickoffCheckpoint } from './generate';
-import { mergeUsage } from './generate/toolCall';
+import { mergeUsage } from '../ai/generate/toolCall';
 import { KickoffStageRepository, type KickoffStageKey } from './repository';
 
 /**
@@ -55,7 +55,7 @@ export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoff
   const kickoffStageRepository = KickoffStageRepository(db);
 
   const [knowledgeChunks, research, stageRows] = await Promise.all([
-    buildKnowledgeContext({ db, projectId, stepData }),
+    buildKnowledgeContext({ db, projectId, query: buildKnowledgeQuery(stepData) }),
     runResearch({
       db,
       provider: getTavilyProvider(),

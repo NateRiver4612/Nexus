@@ -36,7 +36,6 @@ const MODELS: Record<AITaskType, string> = {
   'project-chat': 'deepseek-v4-pro',
   kickoff: 'deepseek-v4-pro',
   research: 'deepseek-v4-pro',
-  'artifact-generation': 'deepseek-v4-pro',
   'project-health': 'deepseek-v4-pro',
   'deliverable-suggestion': 'deepseek-v4-flash',
 };

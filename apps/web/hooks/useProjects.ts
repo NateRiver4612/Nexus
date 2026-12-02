@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type {
   KickoffPlanType,
+  OnboardingStateType,
   ProjectDetailType,
   UpdateOnboardingInputType,
   UpdateProjectInputType,
@@ -11,6 +12,7 @@ import {
   completeProjectOnboarding,
   createProject,
   deleteProject,
+  reopenOnboarding,
   submitProjectOnboarding,
   getOnboarding,
   getProject,
@@ -61,12 +63,23 @@ export const useSaveOnboardingStep = () => {
 export const useSubmitProjectOnboarding = createMutationHook(
   (input: { projectId: string; onboardingId: string }) => submitProjectOnboarding(input),
   (queryClient) => ({
-    onSuccess: (_, variables) => {
+    onSuccess: (res, variables) => {
+      // Reflect submission immediately so the preview's `submitted` guard doesn't bounce
+      // the user back to the wizard before the invalidated onboarding refetch lands.
+      queryClient.setQueryData<OnboardingStateType | null>(onboardingKeys.all, (prev) =>
+        prev ? { ...prev, status: 'submitted', aiRunId: res.runId } : prev,
+      );
       queryClient.invalidateQueries({ queryKey: onboardingKeys.all });
       queryClient.invalidateQueries({ queryKey: plannerKeys.list(variables.projectId) });
     },
   }),
 );
+
+/** Reverts a submitted onboarding to editable when the user goes back to the wizard. */
+export const useReopenOnboarding = createMutationHook(reopenOnboarding, (queryClient) => ({
+  onSuccess: (data) => queryClient.setQueryData(onboardingKeys.all, data),
+  onError: toastError,
+}));
 
 export const useCompleteProjectOnboarding = createMutationHook(
   ({
@@ -80,6 +93,9 @@ export const useCompleteProjectOnboarding = createMutationHook(
   }) => completeProjectOnboarding({ projectId, onboardingId, plan }),
   (queryClient) => ({
     onSuccess: (_, variables) => {
+      // A completed onboarding is filtered out server-side, so `null` is the true cache
+      // state — invalidating would just refetch and land on the same `null`.
+      queryClient.setQueryData<OnboardingStateType | null>(onboardingKeys.all, null);
       queryClient.invalidateQueries({ queryKey: plannerKeys.list(variables.projectId) });
       queryClient.invalidateQueries({ queryKey: projectKeys.detail(variables.projectId) });
       queryClient.invalidateQueries({ queryKey: projectKeys.all });

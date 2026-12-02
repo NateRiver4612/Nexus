@@ -16,16 +16,17 @@ export const readArtifactTool = defineTool({
   }),
   async run({ ctx, args }) {
     const service = ArtifactService(ctx.db);
-    const artifact = await service.findByName({
-      conversationId: ctx.conversationId,
-      name: args.name,
-    });
+    // A file saved earlier in this conversation first, then a deliverable's artifact (which may
+    // have been generated in another conversation), matched by the deliverable's name.
+    const artifact =
+      (await service.findByName({ conversationId: ctx.conversationId, name: args.name })) ??
+      (await service.findByDeliverableName({ projectId: ctx.projectId, name: args.name }));
 
-    // The lookup is conversation-scoped, but the model supplies the name, so keep the
-    // result inside this conversation's project just like get_task does for tasks.
+    // The model supplies the name, so keep the result inside this conversation's project just
+    // like get_task does for tasks.
     if (!artifact || artifact.projectId !== ctx.projectId) {
       return {
-        content: `Artifact "${args.name}" not found in this conversation. Use the exact name from the saved-artifacts list, or create it.`,
+        content: `Artifact "${args.name}" not found in this conversation or this project's deliverables. Use the exact name from the saved-artifacts list, or create it.`,
       };
     }
 

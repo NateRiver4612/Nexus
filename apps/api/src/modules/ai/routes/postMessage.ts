@@ -21,6 +21,7 @@ import { getDeepSeekProvider } from '../providers';
 import { modelForTask } from '../../../lib/client';
 import {
   buildConversationArtifactContext,
+  buildDeliverableContext,
   buildProjectGeneralContext,
 } from '../chat/contextBuilder';
 import { buildProjectChatSystemPrompt } from '../prompts/projectChat';
@@ -48,6 +49,7 @@ import { runChatLoop } from '../chat/runChatLoop';
 import { projectChatTools, webSearchEnabled } from '../tools/registry';
 import { AttachmentService } from '../attachments/service';
 import { ArtifactService } from '../../artifacts/service';
+import { DeliverableService } from '../../deliverables/service';
 import { attachmentsOf } from '../chat/attachmentContext';
 
 const HISTORY_LIMIT = 20;
@@ -112,7 +114,7 @@ export const postMessageRoute = defineOpenAPIRoute({
   handler: async (c) => {
     // Request inputs: path id, message body, authenticated user (never model-supplied).
     const { conversationId } = c.req.valid('param');
-    const { content, attachmentIds } = c.req.valid('json');
+    const { content, attachmentIds, deliverableId } = c.req.valid('json');
     const user = getUser(c);
 
     const db = getDb();
@@ -131,6 +133,12 @@ export const postMessageRoute = defineOpenAPIRoute({
       id: conversationId,
       userId: user.id,
     });
+
+    // A targeted deliverable must be one the project has selected; otherwise it's a bad request.
+    const targetDeliverable = deliverableId
+      ? await DeliverableService(db).ensureSelected(conversation.projectId, deliverableId)
+      : undefined;
+
     // Load and validate this turn's attachments before saving anything: each must be ready,
     // belong to this conversation+user, and not already be attached to a message.
     const attachmentRows = await AttachmentService(db).listReadyForSend({
@@ -143,6 +151,7 @@ export const postMessageRoute = defineOpenAPIRoute({
       conversationId,
       userId: user.id,
       content,
+      deliverableId: targetDeliverable?.id,
       attachments: attachmentRows.map((attachment) => ({
         id: attachment.id,
         name: attachment.name,
@@ -152,7 +161,7 @@ export const postMessageRoute = defineOpenAPIRoute({
     });
 
     // Fetch recent history and both context blocks in parallel for the system prompt.
-    const [history, projectCard, artifactContext] = await Promise.all([
+    const [history, projectCard, artifactContext, deliverableContext] = await Promise.all([
       // Includes the user message we just saved, oldest first.
       conversationService.getMessages({ conversationId, userId: user.id, limit: HISTORY_LIMIT }),
       buildProjectGeneralContext({ db, projectId: conversation.projectId }),
@@ -161,6 +170,7 @@ export const postMessageRoute = defineOpenAPIRoute({
         projectId: conversation.projectId,
         conversationId,
       }),
+      buildDeliverableContext({ db, projectId: conversation.projectId }),
     ]);
 
     // Each sent file also lands in the project's artifact library, reusing the attachment's
@@ -213,6 +223,10 @@ export const postMessageRoute = defineOpenAPIRoute({
         content: buildProjectChatSystemPrompt({
           projectCard,
           artifactContext,
+          deliverableContext,
+          turnRequest: targetDeliverable
+            ? `The user asked to generate deliverable "${targetDeliverable.name}" (id: ${targetDeliverable.id}).`
+            : '',
           today: new Date().toISOString().slice(0, 10),
           webSearchEnabled,
         }),

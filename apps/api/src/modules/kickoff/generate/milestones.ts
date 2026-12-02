@@ -10,7 +10,7 @@ import {
   buildMilestonesUserPrompt,
   type KickoffContext,
 } from '../prompts';
-import { attemptToolCallWithRetry, type AttemptToolCallFailure } from './toolCall';
+import { attemptToolCallWithRetry, type AttemptToolCallFailure } from '../../ai/generate/toolCall';
 import type { ChatMessage } from '../../ai/types';
 
 export const MILESTONES_TOOL_NAME = 'generate_project_milestones';
@@ -73,7 +73,7 @@ and "estimatedTimeMinutes":\n` +
 
 export async function generateMilestones(context: KickoffContext): Promise<MilestonesResult> {
   const messages: ChatMessage[] = [
-    { role: 'system', content: buildMilestonesSystemPrompt(context.stepData) },
+    { role: 'system', content: buildMilestonesSystemPrompt(context) },
     { role: 'user', content: buildMilestonesUserPrompt(context) },
   ];
 

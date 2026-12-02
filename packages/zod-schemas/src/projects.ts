@@ -126,6 +126,7 @@ export const onboardingStep4Schema = z.object({
       id: z.uuid(),
       name: z.string(),
       kind: deliverableKindSchema,
+      description: z.string().optional(),
     })
     .array()
     .min(1)
@@ -135,6 +136,7 @@ export const onboardingStep4Schema = z.object({
           id: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
           name: 'Report',
           kind: 'report',
+          description: 'Architecture, constraints, alternatives, and key decisions',
         },
       ],
     }),

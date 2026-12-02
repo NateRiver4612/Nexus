@@ -3,7 +3,6 @@ import { getQueue } from '../../lib/getQueue';
 import type { OnboardingDataType } from '@nexus/types';
 
 export const AI_QUEUE = 'ai-generation';
-export const AI_QUEUE_ARTIFACT_GENERATION = 'artifact-generation';
 export const AI_QUEUE_KICKOFF = 'kickoff';
 export const AI_QUEUE_DELIVERABLE_SUGGESTIONS = 'deliverable-suggestion';
 
@@ -14,7 +13,7 @@ export type AIKickoffJob = {
   data: OnboardingDataType;
 };
 
-export type AIJob = AIKickoffJob; // | AiArtifactGenerationJob | ...;
+export type AIJob = AIKickoffJob;
 
 export function getAiQueue() {
   return getQueue<AIJob>(AI_QUEUE);

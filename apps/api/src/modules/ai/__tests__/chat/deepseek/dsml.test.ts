@@ -51,6 +51,15 @@ describe('parseDsmlBlock', () => {
       '<|DSML|invoke name="noop"><|DSML|parameter name="x" string="true">1</|DSML|parameter></|DSML|invoke>';
     expect(parseDsmlBlock(half)).toEqual([{ name: 'noop', args: { x: '1' } }]);
   });
+
+  test('accepts doubled fullwidth bars', () => {
+    const doubled =
+      '<｜｜DSML｜｜invoke name="search_knowledge"><｜｜DSML｜｜parameter name="limit" string="false">8</｜｜DSML｜｜parameter><｜｜DSML｜｜parameter name="query" string="true">auth</｜｜DSML｜｜parameter></｜｜DSML｜｜invoke>';
+
+    expect(parseDsmlBlock(doubled)).toEqual([
+      { name: 'search_knowledge', args: { limit: 8, query: 'auth' } },
+    ]);
+  });
 });
 
 describe('DsmlSieve', () => {
@@ -109,6 +118,54 @@ describe('DsmlSieve', () => {
 
     expect(tail.text).toBe('');
     expect(tail.calls).toEqual([{ name: 'noop', args: { x: '1' } }]);
+  });
+
+  test('recovers a doubled-bar block without leaking markup', () => {
+    const sieve = new DsmlSieve();
+    const D2 = '｜｜DSML｜｜';
+
+    const out = sieve.push(
+      'Searching.\n\n' +
+        `<${D2}tool_calls><${D2}invoke name="search_knowledge">` +
+        `<${D2}parameter name="limit" string="false">8</${D2}parameter>` +
+        `<${D2}parameter name="query" string="true">auth</${D2}parameter>` +
+        `</${D2}invoke></${D2}tool_calls>`,
+    );
+
+    expect(out.text).toBe('Searching.\n\n');
+    expect(out.text).not.toContain('DSML');
+    expect(out.calls).toEqual([
+      { name: 'search_knowledge', args: { limit: 8, query: 'auth' } },
+    ]);
+    expect(sieve.flush()).toEqual({ text: '', calls: [] });
+  });
+
+  test('holds a doubled-bar opener split across chunks', () => {
+    const sieve = new DsmlSieve();
+    const D2 = '｜｜DSML｜｜';
+    const chunks = [
+      'Searching. ',
+      '<｜｜DS',
+      'ML｜｜tool_calls>',
+      `<${D2}invoke name="noop">`,
+      `<${D2}parameter name="x" string="true">1</${D2}parameter>`,
+      `</${D2}invoke></${D2}tool_calls>`,
+    ];
+
+    let text = '';
+    const calls: DsmlToolCall[] = [];
+    for (const chunk of chunks) {
+      const out = sieve.push(chunk);
+      text += out.text;
+      calls.push(...out.calls);
+    }
+    const tail = sieve.flush();
+    text += tail.text;
+    calls.push(...tail.calls);
+
+    expect(text).toBe('Searching. ');
+    expect(text).not.toContain('DSML');
+    expect(calls).toEqual([{ name: 'noop', args: { x: '1' } }]);
   });
 });
 

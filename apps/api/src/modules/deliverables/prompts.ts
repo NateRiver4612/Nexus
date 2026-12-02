@@ -4,6 +4,10 @@ import type { KnowledgeChunkGroup } from '../kickoff/context';
 
 type SuggestionStepData = Pick<OnboardingDataType, 'step1' | 'step2' | 'step3'>;
 
+const GITHUB_REPO_LINK = /^https?:\/\/(www\.)?github\.com\/[^/\s]+\/[^/\s]+/i;
+
+const isGithubRepoLink = (link: string) => GITHUB_REPO_LINK.test(link.trim());
+
 const CATEGORY_FOCUS: Record<string, string> = {
   engineering: `Favor concrete engineering artifacts: technical design, architecture/flow diagrams, \
 API or data contracts, test plans, deployment runbooks, or runnable code. Avoid generic "project plan" \
@@ -17,16 +21,30 @@ decision journals, or retrospectives. Keep them specific to the user's goal, not
 
 export function buildDeliverableSuggestionSystemPrompt(): string {
   return `You are Nexus's deliverable planner. Given a project's goal, category, level, and knowledge \
-sources, choose the small set of outputs that would make this project feel complete.
+sources, choose the small set of outputs the user will produce in this project.
+
+Deliverables are goals, not finished files. Nothing is written when you suggest them. Later the user \
+works on each one with the project's AI chat, which writes it from the user's own sources, \
+conversation, and notes. So suggest outputs that can be grounded in material this project will really \
+have, and never describe one as if its content already exists.
 
 Rules:
 - Return 4-6 deliverables, ordered from the most important to the least.
 - Every deliverable must be a concrete artifact the user can keep, not a milestone, task, habit, or \
 next action.
-- Give each one a short, specific name (not just "Report" or "Plan") and a one-sentence description of \
-what it contains.
+- Give each one a short, specific name (not just "Report" or "Plan"). Do not put results, numbers, or \
+outcomes in a name or description; they are not known yet.
+- Write each description in two parts, 240 characters or fewer in total: what the deliverable \
+contains, then "Built from:" followed by the material it needs, such as the uploaded sources, a GitHub \
+repository, the user's notes or answers, or work the user will do during the project. Example: \
+"Explains the problem, the key decisions and trade-offs, and what changed along the way. Built from: \
+your repository and your notes on why you chose this approach."
+- Include at least one deliverable that can be drafted from the sources already listed, when there are \
+any. The rest may depend on work the user has not done yet; say so in "Built from:".
+- If the user linked a public GitHub repository, you may suggest outputs that depend on it, such as a \
+case study, README, or architecture diagram. Only public repositories can be read.
 - Pick exactly one kind per deliverable:
-  - report: structured written analysis or synthesis
+  - report: structured written analysis, write-up, README, or synthesis
   - study_guide: condensed learning/reference material
   - diagram: a visual map of a system, workflow, or framework
   - code: runnable code, scripts, or implementation files
@@ -50,7 +68,9 @@ export function buildDeliverableSuggestionUserPrompt({
 
   const sourceLines = [
     ...step3.files.map((file) => `- File: ${file.name}`),
-    ...(step3.link ? [`- Link: ${step3.link}`] : []),
+    ...(step3.link
+      ? [`- ${isGithubRepoLink(step3.link) ? 'GitHub repository' : 'Link'}: ${step3.link}`]
+      : []),
     ...(step3.textTitle ? [`- Pasted text: ${step3.textTitle}`] : []),
   ];
 
@@ -62,7 +82,7 @@ export function buildDeliverableSuggestionUserPrompt({
           ...group.excerpts.map((excerpt) => `- ${excerpt}`),
         ]),
       ].join('\n')
-    : 'No source excerpts were available. Base the suggestions on the goal and project description.';
+    : 'No source excerpts are available yet. Base the suggestions on the goal and project description, and make each "Built from:" name the work or material the user will provide later.';
 
   return [
     `Project name: ${step1.name}`,
