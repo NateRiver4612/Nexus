@@ -1,14 +1,15 @@
-import { deliverables, type Db } from '@nexus/db';
+import { deliverables, type Artifact, type Db } from '@nexus/db';
 import type {
   AssignDeliverablesInputType,
   DeliverableType,
   UpdateDeliverableInputType,
 } from '@nexus/types';
 
-import { ensure, ensureExists, NotFoundError } from '../../errors';
+import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { DeliverableRepository } from './repository';
 
 type DeliverableRow = typeof deliverables.$inferSelect;
+type ArtifactStatus = Artifact['status'];
 
 export function DeliverableService(db: Db) {
   const repository = DeliverableRepository(db);
@@ -16,13 +17,28 @@ export function DeliverableService(db: Db) {
   /** Every generated deliverable for one project. */
   async function listGenerated(projectId: string): Promise<DeliverableType[]> {
     const rows = await repository.listGeneratedByProject(projectId);
-    return rows.map(toView);
+    return rows.map(({ deliverable, artifactId, artifactStatus }) =>
+      toView(deliverable, artifactId, artifactStatus),
+    );
   }
 
   /** A project's selected deliverables, via the assignment join. */
   async function listSelected(projectId: string): Promise<DeliverableType[]> {
     const rows = await repository.listSelectedByProject(projectId);
-    return rows.map((row) => toView(row.deliverable));
+    return rows.map(({ deliverable, artifactId, artifactStatus }) =>
+      toView(deliverable, artifactId, artifactStatus),
+    );
+  }
+
+  /** The selected deliverable for `deliverableId`; throws a 400 when it isn't selected here. */
+  async function ensureSelected(
+    projectId: string,
+    deliverableId: string,
+  ): Promise<DeliverableType> {
+    const selected = await listSelected(projectId);
+    const match = selected.find((item) => item.id === deliverableId);
+    ensure(match !== undefined, ValidationError('Deliverable not found for this project.'));
+    return match;
   }
 
   /** Every requested deliverable must exist and belong to this project. */
@@ -36,7 +52,7 @@ export function DeliverableService(db: Db) {
     for (const deliverableId of unique) {
       const row = found.get(deliverableId);
       ensure(
-        row != null && row.projectId === projectId,
+        row !== undefined && row.projectId === projectId,
         NotFoundError(`Deliverable ${deliverableId} not found for this project.`),
       );
     }
@@ -62,13 +78,18 @@ export function DeliverableService(db: Db) {
       await repository.update({ projectId, deliverableId, patch: input }),
       NotFoundError('Deliverable not found for this project.'),
     );
-    return toView(row);
+    const artifact = await repository.getArtifactByDeliverable(deliverableId);
+    return toView(row, artifact?.id ?? null, artifact?.status ?? null);
   }
 
-  return { listGenerated, listSelected, assign, remove, update, ensureAssignable };
+  return { listGenerated, listSelected, ensureSelected, assign, remove, update, ensureAssignable };
 }
 
-function toView(row: DeliverableRow): DeliverableType {
+function toView(
+  row: DeliverableRow,
+  artifactId: string | null,
+  artifactStatus: ArtifactStatus | null,
+): DeliverableType {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -76,6 +97,8 @@ function toView(row: DeliverableRow): DeliverableType {
     name: row.name,
     description: row.description,
     kind: row.kind,
+    artifactId,
+    artifactStatus,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

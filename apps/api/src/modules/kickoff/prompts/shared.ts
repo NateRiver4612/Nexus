@@ -108,10 +108,19 @@ workflow, or relationships visually once the underlying work is clear.`,
 is assembled, run, and verified rather than left as isolated snippets.`,
 };
 
-export function buildDeliverableGuidance(selected: { name: string; kind: string }[]): string {
-  const lines = selected.map((d) => DELIVERABLE_KIND_GUIDANCE[d.kind] ?? '').filter(Boolean);
+export function buildDeliverableGuidance(
+  selected: { name: string; kind: string; description?: string }[],
+): string {
+  if (selected.length === 0) return '';
 
-  if (lines.length === 0) return '';
+  const lines = selected.map((deliverable) => {
+    const heading = deliverable.description
+      ? `- ${deliverable.name} — ${deliverable.description}`
+      : `- ${deliverable.name}`;
+    const kindGuidance = DELIVERABLE_KIND_GUIDANCE[deliverable.kind];
+    return kindGuidance ? `${heading}\n  ${kindGuidance}` : heading;
+  });
+
   return `The user wants the following deliverables produced by the end of this project:\n${lines.join('\n')}`;
 }
 

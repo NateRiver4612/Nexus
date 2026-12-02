@@ -9,7 +9,7 @@ import { DELIVERABLE_FALLBACKS } from '@nexus/zod-schemas/constants';
 import { AIRepository } from '../ai/repository';
 import type { AIKickoffJob } from '../ai/queues';
 import { toProjectCategory } from '../../helpers';
-import { buildKnowledgeContext } from '../kickoff/context';
+import { buildKnowledgeContext, buildKnowledgeQuery } from '../kickoff/context';
 import { generateDeliverableSuggestions, type DeliverableSuggestionItem } from './generate';
 
 /**
@@ -123,7 +123,11 @@ export async function handleDeliverableSuggestionJob({
 
   await aiRepository.startRun(runId, 'gathering_context');
 
-  const knowledgeChunks = await buildKnowledgeContext({ db, projectId, stepData });
+  const knowledgeChunks = await buildKnowledgeContext({
+    db,
+    projectId,
+    query: buildKnowledgeQuery(stepData),
+  });
 
   await aiRepository.setStage(runId, 'suggesting_deliverables');
 

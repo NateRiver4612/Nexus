@@ -13,7 +13,6 @@ export const aiTaskEnum = z.enum([
   'project-chat',
   'kickoff',
   'research',
-  'artifact-generation',
   'project-health',
   'deliverable-suggestion',
 ]);
@@ -25,9 +24,6 @@ export const runStageEnum = z.enum([
   'drafting_summary',
   'suggesting_deliverables',
   'gathering_context',
-  'drafting_artifact',
-  'rendering_artifact',
-  'saving_artifact',
   'analyzing_project',
   'retrying',
 ]);
@@ -38,19 +34,9 @@ export const runStageEnum = z.enum([
  * `aiTaskDataSchema` (type-level map) and `aiRunDataSchema` (the
  * `aiRun.data` shape) pick it up.
  */
-const artifactGenerationResultSchema = z
-  .object({
-    deliverableId: idSchema,
-    artifactId: idSchema,
-    version: z.number().int().positive(),
-  })
-  .nullable();
-
 const aiTaskResultSchemas = {
   kickoff: kickoffPlanSchema.nullable(),
   'deliverable-suggestion': deliverableSuggestionsSchema.nullable(),
-  // Reuses the existing `artifact-generation` task; data records what it produced.
-  'artifact-generation': artifactGenerationResultSchema,
 };
 
 export const aiTaskDataSchema = z.discriminatedUnion('aiTask', [
@@ -59,17 +45,12 @@ export const aiTaskDataSchema = z.discriminatedUnion('aiTask', [
     aiTask: z.literal('deliverable-suggestion'),
     data: aiTaskResultSchemas['deliverable-suggestion'],
   }),
-  z.object({
-    aiTask: z.literal('artifact-generation'),
-    data: aiTaskResultSchemas['artifact-generation'],
-  }),
 ]);
 
 /** Union of every task's result shape — what `aiRun.data` holds. */
 export const aiRunDataSchema: z.ZodType<z.output<typeof aiTaskDataSchema>['data']> = z.union([
   aiTaskResultSchemas.kickoff,
   aiTaskResultSchemas['deliverable-suggestion'],
-  aiTaskResultSchemas['artifact-generation'],
 ]);
 
 export const aiSuggestionSchema = z
@@ -187,6 +168,8 @@ export const createMessageSchema = z.object({
     .max(5)
     .default([])
     .openapi({ example: ['3fa85f64-5717-4562-b3fc-2c963f66afa6'] }),
+  /** The deliverable this turn is generating, when the user clicked Generate. Server-validated. */
+  deliverableId: idSchema.optional(),
 });
 
 export const messagePageQuerySchema = z.object({

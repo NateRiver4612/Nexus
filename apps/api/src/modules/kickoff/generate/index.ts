@@ -3,7 +3,7 @@ import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import type { KickoffContext } from '../prompts';
 import { generateMilestones } from './milestones';
 import { generateSummary } from './summary';
-import { mergeUsage } from './toolCall';
+import { mergeUsage } from '../../ai/generate/toolCall';
 
 export type GeneratedKickoffPlan = {
   data: KickoffPlanType;

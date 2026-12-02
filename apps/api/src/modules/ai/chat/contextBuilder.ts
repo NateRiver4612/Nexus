@@ -1,6 +1,7 @@
 import type { Db } from '@nexus/db';
 
 import { ArtifactService } from '../../artifacts/service';
+import { DeliverableService } from '../../deliverables/service';
 import { MilestoneService } from '../../milestones/service';
 import { ProjectService } from '../../projects/service';
 import { formatConversationArtifacts } from './artifactContext';
@@ -8,6 +9,8 @@ import { formatConversationArtifacts } from './artifactContext';
 const MAX_DESCRIPTION_CHARS = 500;
 const MAX_TITLE_CHARS = 80;
 const MAX_MILESTONES = 10;
+const MAX_DELIVERABLES = 8;
+const MAX_DELIVERABLE_DESCRIPTION_CHARS = 200;
 
 export const truncate = ({ text, max }: { text: string; max: number }) =>
   text.length <= max ? text : `${text.slice(0, max).trimEnd()}…`;
@@ -61,6 +64,31 @@ export async function buildProjectGeneralContext({ db, projectId }: { db: Db; pr
     }
   }
 
+  return lines.join('\n');
+}
+
+/**
+ * The project's selected deliverables as a dedicated prompt section: name, kind, a one-line
+ * description, and whether each already has an artifact. Empty string when there are none, so the
+ * caller can omit the section.
+ *
+ * Artifact existence comes from `listSelected`'s join (`artifactId`), so this stays one query
+ * instead of a per-deliverable lookup.
+ */
+export async function buildDeliverableContext({ db, projectId }: { db: Db; projectId: string }) {
+  const deliverables = await DeliverableService(db).listSelected(projectId);
+  if (deliverables.length === 0) return '';
+
+  const lines = ['Deliverables the user selected for this project:'];
+  for (const deliverable of deliverables.slice(0, MAX_DELIVERABLES)) {
+    const drafted = deliverable.artifactId ? 'artifact exists' : 'not drafted yet';
+    lines.push(
+      `- ${deliverable.name} (${deliverable.kind}): ${truncate({ text: deliverable.description, max: MAX_DELIVERABLE_DESCRIPTION_CHARS })} — ${drafted}`,
+    );
+  }
+  if (deliverables.length > MAX_DELIVERABLES) {
+    lines.push(`(+${deliverables.length - MAX_DELIVERABLES} more deliverables)`);
+  }
   return lines.join('\n');
 }
 

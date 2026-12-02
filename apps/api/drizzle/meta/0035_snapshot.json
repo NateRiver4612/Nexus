@@ -1,5 +1,5 @@
 {
-  "id": "3588761d-3af3-4688-88d9-e522faceef3a",
+  "id": "f61b360e-71c2-4b81-994b-bcddf875c555",
   "prevId": "65321a30-9e51-44bb-9ac1-1a8ef0d51395",
   "version": "7",
   "dialect": "postgresql",
@@ -568,6 +568,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "deliverable_id": {
+          "name": "deliverable_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "name": {
           "name": "name",
           "type": "varchar(255)",
@@ -661,6 +667,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "artifacts_deliverable_id_unique_idx": {
+          "name": "artifacts_deliverable_id_unique_idx",
+          "columns": [
+            {
+              "expression": "deliverable_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -690,6 +711,19 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
+        "artifacts_deliverable_id_deliverables_id_fk": {
+          "name": "artifacts_deliverable_id_deliverables_id_fk",
+          "tableFrom": "artifacts",
+          "tableTo": "deliverables",
+          "columnsFrom": [
+            "deliverable_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
         "artifacts_created_by_users_id_fk": {
           "name": "artifacts_created_by_users_id_fk",
           "tableFrom": "artifacts",
@@ -707,7 +741,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "artifacts_conversation_or_deliverable_check": {
+          "name": "artifacts_conversation_or_deliverable_check",
+          "value": "\"artifacts\".\"conversation_id\" is not null or \"artifacts\".\"deliverable_id\" is not null"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.conversation_attachments": {
@@ -1307,12 +1346,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "artifact_id": {
-          "name": "artifact_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1378,19 +1411,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "deliverables_artifact_id_artifacts_id_fk": {
-          "name": "deliverables_artifact_id_artifacts_id_fk",
-          "tableFrom": "deliverables",
-          "tableTo": "artifacts",
-          "columnsFrom": [
-            "artifact_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -4062,7 +4082,6 @@
         "project-chat",
         "kickoff",
         "research",
-        "artifact-generation",
         "project-health",
         "deliverable-suggestion"
       ]
@@ -4076,9 +4095,6 @@
         "drafting_summary",
         "suggesting_deliverables",
         "gathering_context",
-        "drafting_artifact",
-        "rendering_artifact",
-        "saving_artifact",
         "analyzing_project",
         "retrying"
       ]

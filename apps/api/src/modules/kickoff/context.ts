@@ -37,11 +37,12 @@ const MAX_EXCERPT_CHARS = 400; // per-chunk cap so long passages don't encourage
 export async function buildKnowledgeContext({
   db,
   projectId,
-  stepData,
+  query,
 }: {
   db: Db;
   projectId: string;
-  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>;
+  /** Retrieval query — the project goal for kickoff, or a deliverable's name + description. */
+  query: string;
 }): Promise<KnowledgeChunkGroup[]> {
   const knowledgeChunkService = KnowledgeChunkService(db);
 
@@ -52,7 +53,7 @@ export async function buildKnowledgeContext({
   if (sources.length === 0) return [];
 
   const rawChunks = canEmbed
-    ? await searchWithFloorAndFill(knowledgeChunkService, projectId, sources, stepData)
+    ? await searchWithFloorAndFill(knowledgeChunkService, projectId, sources, query)
     : await knowledgeChunkService.getChunksByProject({
         projectId,
         perSourceLimit: LEADING_CHUNKS_PER_SOURCE,
@@ -87,12 +88,11 @@ async function searchWithFloorAndFill(
   knowledgeChunkService: KnowledgeChunkServiceType,
   projectId: string,
   sources: Array<{ id: string }>,
-  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
+  query: string,
 ) {
-  const pseudoQuery = buildPseudoQuery(stepData);
-  if (!pseudoQuery) return [];
+  if (!query.trim()) return [];
 
-  const [queryEmbedding] = await getOpenAIProvider().embed([pseudoQuery]);
+  const [queryEmbedding] = await getOpenAIProvider().embed([query]);
 
   if (!queryEmbedding) return [];
 
@@ -124,8 +124,10 @@ async function searchWithFloorAndFill(
   return [...floorChunks, ...fillChunks];
 }
 
-function buildPseudoQuery(stepData: Pick<OnboardingDataType, 'step1' | 'step2'>): string | null {
+/** The retrieval query for a kickoff: the project's own name/description/goal text. */
+export function buildKnowledgeQuery(
+  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
+): string {
   const { step1, step2 } = stepData;
-  const parts = [step1?.name, step1?.description, step2?.context].filter(Boolean);
-  return parts.length > 0 ? parts.join('. ') : null;
+  return [step1?.name, step1?.description, step2?.context].filter(Boolean).join('. ');
 }

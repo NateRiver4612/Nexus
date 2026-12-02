@@ -1,11 +1,11 @@
 import { getDeepSeekClient } from '../../../lib/client';
 import { env } from '../../../env';
-import { toAIProviderError } from '../../ai/providers/deepseek/errors';
+import { toAIProviderError } from '../providers/deepseek/errors';
 import z from 'zod';
 import type OpenAI from 'openai';
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import { jsonrepair } from 'jsonrepair';
-import type { ChatMessage } from '../../ai/types';
+import type { ChatMessage } from '../types';
 
 /**
  * OpenAI's non-streaming chat params plus DeepSeek's non-standard `thinking` toggle,

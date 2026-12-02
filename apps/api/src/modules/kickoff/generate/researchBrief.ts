@@ -9,7 +9,7 @@ import {
   buildResearchOutputRules,
   type ResearchBriefContext,
 } from '../prompts';
-import { attemptToolCallWithRetry, type AttemptToolCallFailure } from './toolCall';
+import { attemptToolCallWithRetry, type AttemptToolCallFailure } from '../../ai/generate/toolCall';
 import { salvageResearchBrief } from './researchBriefSalvage';
 import type { ChatMessage } from '../../ai/types';
 

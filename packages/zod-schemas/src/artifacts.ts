@@ -44,6 +44,8 @@ export const artifactSchema = z
     projectId: idSchema,
     // Null for deliverable artifacts, which are project-scoped and survive chat deletion.
     conversationId: idSchema.nullable(),
+    // Set when this artifact is the generated output of a deliverable; null for plain chat files.
+    deliverableId: idSchema.nullable(),
     name: z.string().min(1).max(255).openapi({ example: 'Nexus architecture' }),
     type: artifactTypeSchema.openapi({ example: 'document' }),
     status: artifactStatusSchema.openapi({ example: 'ready' }),

@@ -7,7 +7,8 @@ import {
   type KickoffContext,
 } from './shared';
 
-export function buildMilestonesSystemPrompt(stepData: KickoffContext['stepData']): string {
+export function buildMilestonesSystemPrompt(context: KickoffContext): string {
+  const { stepData } = context;
   const category = stepData.step1.category.toLowerCase();
   const deliverables = stepData.step4.deliverables;
   const level = stepData.step2.level;

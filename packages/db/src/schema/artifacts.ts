@@ -1,5 +1,7 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
+  check,
   index,
   integer,
   jsonb,
@@ -7,6 +9,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
@@ -14,6 +17,7 @@ import {
 import { conversationAttachments } from './attachments';
 import { idColumn, timestamps } from './columns';
 import { conversations } from './conversations';
+import { deliverables } from './deliverables';
 import { projects } from './projects';
 import { users } from './users';
 
@@ -56,6 +60,11 @@ export const artifacts = pgTable(
     conversationId: uuid('conversation_id').references(() => conversations.id, {
       onDelete: 'cascade',
     }),
+    // The deliverable this artifact was generated for; null for ordinary chat files.
+    // The unique index below enforces one artifact per deliverable.
+    deliverableId: uuid('deliverable_id').references(() => deliverables.id, {
+      onDelete: 'cascade',
+    }),
     name: varchar('name', { length: 255 }).notNull(),
     type: artifactType('type').notNull(),
     status: artifactStatus('status').notNull().default('queued'),
@@ -68,6 +77,12 @@ export const artifacts = pgTable(
     index('artifacts_project_idx').on(table.projectId),
     index('artifacts_conversation_name_idx').on(table.conversationId, table.name),
     index('artifacts_type_idx').on(table.type),
+    uniqueIndex('artifacts_deliverable_id_unique_idx').on(table.deliverableId),
+    // Every artifact belongs to either a conversation or a deliverable, never neither.
+    check(
+      'artifacts_conversation_or_deliverable_check',
+      sql`${table.conversationId} is not null or ${table.deliverableId} is not null`,
+    ),
   ],
 );
 

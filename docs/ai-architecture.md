@@ -409,9 +409,9 @@ Examples:
 
 - **AI Project Kickoff** — one structured-output call (context → generate → validate), wrapped in a job for retries/backoff. Implemented as a single tool-calling request, not a graph.
 - **Project Health** — one synthesis call over data the application already knows how to fetch (tasks, milestones, deadlines, artifact/knowledge status). The application decides what to read; the model doesn't need to.
-- **Artifact generation (current scope: single markdown deliverable)** — gather context → one generation call → validate → save version.
+- **Onboarding deliverable suggestions** — knowledge context → one structured-output call → validate → replace the project's generated deliverables.
 
-These stay in this category as long as the sequence of steps is fixed by the application. If artifact generation later needs a stage to conditionally loop back (e.g. a generated outline fails a quality check and needs re-planning, not just a retry of the same step), that specific workflow moves to the next category — the rest don't automatically follow.
+These stay in this category as long as the sequence of steps is fixed by the application. If a workflow later needs a stage to conditionally loop back (e.g. a generated outline fails a quality check and needs re-planning, not just a retry of the same step), that specific workflow moves to the next category — the rest don't automatically follow.
 
 ## Agentic AI Workflows (LangGraph)
 
@@ -634,7 +634,7 @@ presentation.pptx
 
 This is much more reliable than asking an LLM to directly produce a binary file.
 
-**Implementation note:** current scope is a single markdown deliverable — one generation call, no orchestration framework needed. AI-generated deliverables map to the supported artifact kinds (`report`, `study_guide`, `diagram`, `code`), so most still fit "gather context → one generation call → hand structured content to the matching file generator" as plain sequential code. LangGraph is only justified for a specific artifact type if its generation needs a genuine re-plan loop (e.g. a generated structure fails validation in a way that calls for reasoning about _why_, not just retrying) — decide per artifact type when it's built, not as a blanket rule for "artifact generation."
+**Implementation note:** artifact writing is chat-driven today. The project chat assistant produces the finished content and calls `create_artifact` (optionally with a `deliverableId`); the application validates/normalizes it and persists a versioned artifact (S3 + DB) linked to the conversation and optionally the deliverable. There is no separate background artifact generation job. Content maps to the supported artifact kinds (`report`, `study_guide`, `diagram`, `code`, plus chat file kinds). The reasoning-vs-file-generation split above still holds — the model writes structured text, not binaries — so LangGraph is only justified if a specific artifact type later needs a genuine re-plan loop.
 
 ---
 
@@ -696,7 +696,7 @@ suggest_task()
 suggest_milestone()
 suggest_artifact()
 
-generate_artifact()
+create_artifact()
 ```
 
 Tools should go through the application's service layer.
@@ -856,7 +856,6 @@ Use BullMQ + Redis for operations that shouldn't block HTTP requests. Most of th
 AI Jobs
 
 kickoff-generate        (plain sequential — implemented)
-artifact-generation     (plain sequential, current scope)
 knowledge-processing    (extraction/chunking/embedding — not an AI reasoning step)
 embedding-generation
 ocr-processing
@@ -864,6 +863,8 @@ research                (candidate for LangGraph, if built as dynamic tool-use)
 project-health          (plain sequential)
 notifications
 ```
+
+Artifact writing is not a background job — it runs inside the project-chat turn via the `create_artifact` tool, which persists a versioned artifact (optionally linked to a deliverable).
 
 Example — kickoff, as implemented:
 
@@ -1006,7 +1007,6 @@ ai/
 ├── prompts/
 │   ├── project-kickoff.ts
 │   ├── project-health.ts
-│   ├── artifact-generation.ts
 │   ├── project-chat.ts
 │   └── task-assistant.ts
 │
@@ -1015,6 +1015,8 @@ ai/
 ├── providers/
 └── schemas/
 ```
+
+Artifact writing has no separate prompt file: the project-chat system prompt plus the `create_artifact` tool's own description and parameter schema carry its instructions.
 
 Prompts should be versioned and treated as application code.
 

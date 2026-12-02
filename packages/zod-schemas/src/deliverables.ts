@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 
+import { artifactStatusSchema, artifactTypes } from './artifacts';
 import { projectCategoryEnum } from './categories';
 import { idSchema, timestampSchema } from './common';
 
@@ -7,13 +8,13 @@ export const deliverableKinds = ['report', 'study_guide', 'diagram', 'code'] as 
 
 export const deliverableKindSchema = z.enum(deliverableKinds);
 
-/**
- * Derived state shown on a deliverable card: `suggested` before any artifact exists,
- * otherwise the linked artifact's own status.
- */
-export const deliverableStatuses = ['suggested', 'queued', 'generating', 'ready', 'failed'] as const;
-
-export const deliverableStatusSchema = z.enum(deliverableStatuses);
+/** Which artifact type each deliverable kind is generated as (a 1:1 mapping today). */
+export const DELIVERABLE_ARTIFACT_TYPE = {
+  report: 'report',
+  study_guide: 'study_guide',
+  diagram: 'diagram',
+  code: 'code',
+} as const satisfies Record<(typeof deliverableKinds)[number], (typeof artifactTypes)[number]>;
 
 export const deliverableSchema = z
   .object({
@@ -27,7 +28,8 @@ export const deliverableSchema = z
     kind: deliverableKindSchema,
     /** The artifact generated from this deliverable; null until it has been generated. */
     artifactId: idSchema.nullable(),
-    status: deliverableStatusSchema,
+    /** The linked artifact's status; null until it has been generated. */
+    artifactStatus: artifactStatusSchema.nullable(),
     ...timestampSchema,
   })
   .openapi('Deliverable');
