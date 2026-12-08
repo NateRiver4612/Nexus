@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { SourceFavicon } from '@/components/SourceFavicon';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/utils';
 
 type ProjectResearchSourcesProps = {
@@ -61,12 +62,14 @@ export const ProjectResearchSources = ({
   const [query, setQuery] = useState('');
   const [domainFilter, setDomainFilter] = useState('all');
 
+  const debouncedQuery = useDebouncedValue(query);
+
   if (isLoading) {
     return <ProjectResearchSourcesSkeleton className={className} />;
   }
 
   const domains = Array.from(new Set(sources.map((source) => getDomain(source.url))));
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = debouncedQuery.trim().toLowerCase();
   const filteredSources = sources.filter((source) => {
     const domain = getDomain(source.url);
     const matchesDomain = domainFilter === 'all' || domain === domainFilter;
