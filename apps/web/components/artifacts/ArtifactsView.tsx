@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 
 import { ArtifactFolderScope } from './ArtifactFolderScope';
 import { ArtifactGallery } from './ArtifactGallery';
+import { ArtifactMilestoneFilter } from './ArtifactMilestoneFilter';
 import { ArtifactProjectScopeBar } from './ArtifactProjectScopeBar';
 import { ArtifactStudioSplit } from './ArtifactStudioSplit';
 
@@ -53,8 +54,7 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
   const { data: artifacts, isLoading } = useGetArtifacts({ projectId: effectiveProjectId });
   const { data: folders, isLoading: isFoldersLoading } = useGetArtifactFolders({
     variables: effectiveProjectId ?? '',
-    // Only the global page's folder card reads this; the project page has no folder control.
-    options: { enabled: isGlobal && Boolean(effectiveProjectId) },
+    options: { enabled: Boolean(effectiveProjectId) },
   });
 
   // Folder/milestone/file selections belong to one project; reset when the scope changes.
@@ -75,13 +75,23 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
   // Milestones are derived from the loaded artifacts, so the filter only offers real links.
   // `code` mirrors the scope bar's `M1…Mn` numbering so the gallery tile can show it.
   const milestones = useMemo(() => {
-    const byId = new Map<string, string>();
+    const byId = new Map<string, { id: string; title: string; count: number }>();
     for (const artifact of artifacts ?? []) {
-      if (artifact.milestoneId && artifact.milestoneTitle) {
-        byId.set(artifact.milestoneId, artifact.milestoneTitle);
+      if (!artifact.milestoneId || !artifact.milestoneTitle) continue;
+      const current = byId.get(artifact.milestoneId);
+      if (current) current.count += 1;
+      else {
+        byId.set(artifact.milestoneId, {
+          id: artifact.milestoneId,
+          title: artifact.milestoneTitle,
+          count: 1,
+        });
       }
     }
-    return [...byId].map(([id, title], index) => ({ id, title, code: `M${index + 1}` }));
+    return [...byId.values()].map((milestone, index) => ({
+      ...milestone,
+      code: `M${index + 1}`,
+    }));
   }, [artifacts]);
 
   const milestoneCodes = useMemo(
@@ -186,6 +196,31 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
         </div>
       )}
 
+      {projectId && (
+        <div className="lg:shrink-0">
+          <section className="flex items-center gap-3 rounded-item border border-border bg-surface p-2.5">
+            <ArtifactFolderScope
+              projectId={projectId}
+              folders={folders ?? []}
+              isLoading={isFoldersLoading}
+              selectedFolderId={selectedFolderId}
+              onSelectFolder={setSelectedFolderId}
+              folderCounts={folderCounts}
+              allCount={artifacts?.length ?? 0}
+            />
+
+            <div aria-hidden="true" className="h-9 w-px shrink-0 bg-border" />
+
+            <ArtifactMilestoneFilter
+              milestones={milestones}
+              totalCount={artifacts?.length ?? 0}
+              selectedMilestoneId={selectedMilestoneId}
+              onSelectMilestone={setSelectedMilestoneId}
+            />
+          </section>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
         <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
           {ARTIFACT_CATEGORIES.map((item) => {
@@ -211,23 +246,6 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {!isGlobal && (
-            <select
-              aria-label="Filter by milestone"
-              value={selectedMilestoneId}
-              onChange={(event) => setSelectedMilestoneId(event.target.value)}
-              disabled={milestones.length === 0}
-              className="h-8 max-w-44 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <option value="">All Milestones</option>
-              {milestones.map((milestone) => (
-                <option key={milestone.id} value={milestone.id}>
-                  {milestone.title}
-                </option>
-              ))}
-            </select>
-          )}
-
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input

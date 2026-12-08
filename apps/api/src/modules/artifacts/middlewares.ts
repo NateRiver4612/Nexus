@@ -7,10 +7,9 @@ import { ProjectsRepository } from '../projects/repository';
 import { ArtifactRepository } from './repository';
 
 /**
- * Guards the standalone `GET /artifacts/:id/content` route. The path has no
- * `projectId`, so access is resolved through the artifact row: load the artifact,
- * require its project to exist, then require the user to be a workspace member —
- * same "not found" treatment as `requireProjectAccess`.
+ * Guards routes whose path carries `:artifactId`. The path names the artifact, so access is
+ * resolved through the artifact row: load it, require its project to exist, then require the
+ * user to be a workspace member — same "not found" treatment as `requireProjectAccess`.
  *
  * Reads path params via `c.req.param()` — route middleware runs before the
  * zValidator middleware, so `c.req.valid()` is not available here.
@@ -20,7 +19,7 @@ export const requireArtifactAccess: MiddlewareHandler = async (c, next) => {
   const db = getDb();
 
   const artifact = ensureExists(
-    await ArtifactRepository(db).getById(c.req.param('id')!),
+    await ArtifactRepository(db).getById(c.req.param('artifactId')!),
     NotFoundError('Artifact not found.'),
   );
   const project = ensureExists(

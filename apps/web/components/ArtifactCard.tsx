@@ -67,7 +67,10 @@ const ARTIFACT_TYPE_ICONS: Record<ArtifactRefType['type'], LucideIcon> = {
 };
 
 /** `.md`/`.mmd` filenames decide the label/icon, even if the model saved a different `type`. */
-export function displayArtifactType({ name, type }: ArtifactRefType): ArtifactRefType['type'] {
+export function displayArtifactType({
+  name,
+  type,
+}: Pick<ArtifactRefType, 'name' | 'type'>): ArtifactRefType['type'] {
   if (/\.(mmd|mermaid)$/i.test(name)) return 'diagram';
   if (/\.(md|markdown)$/i.test(name)) return 'document';
   return type;
