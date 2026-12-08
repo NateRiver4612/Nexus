@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/utils';
 
 import { GenerateResearchDialog } from './GenerateResearchDialog';
@@ -63,6 +64,8 @@ export const ProjectResearchHub = ({
   const [domainFilter, setDomainFilter] = useState('all');
   const [generateOpen, setGenerateOpen] = useState(false);
 
+  const debouncedQuery = useDebouncedValue(query);
+
   const versions = useMemo(
     () => history.map((research, index) => ({ research, version: index + 1 })).reverse(),
     [history],
@@ -70,7 +73,7 @@ export const ProjectResearchHub = ({
   const activeVersion = versions.find((item) => item.version === selectedVersion) ?? versions[0];
   const sources = activeVersion?.research.sources ?? [];
   const domains = Array.from(new Set(sources.map((source) => getDomain(source.url))));
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = debouncedQuery.trim().toLowerCase();
   const filteredSources = sources.filter((source) => {
     const domain = getDomain(source.url);
     const matchesDomain = domainFilter === 'all' || domain === domainFilter;

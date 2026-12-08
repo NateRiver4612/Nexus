@@ -60,7 +60,7 @@ export const AIConversationActionsMenu = ({
         <button
           type="button"
           aria-label="Chat actions"
-          className="cursor-pointer rounded-md p-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
+          className="cursor-pointer transition hover:bg-secondary rounded-md p-1 text-muted-foreground opacity-0  group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"
         >
           <EllipsisVertical className="size-4" />
         </button>
