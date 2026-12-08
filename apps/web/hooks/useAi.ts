@@ -32,6 +32,8 @@ import {
   aiSuggestionKeys,
   artifactKeys,
   conversationKeys,
+  deliverableKeys,
+  knowledgeKeys,
   messageKeys,
 } from './queryKeys';
 import { createDetailQueryHook, createQueryHook } from './createQuery';
@@ -279,7 +281,14 @@ export function useSendMessage({
           // Artifacts belong to the project, so a save must refresh any open panel's content
           // (e.g. a new version) and the project's artifact list.
           queryClient.invalidateQueries({ queryKey: artifactKeys.all }),
+          // A turn can generate a deliverable's artifact, which flips its Planned → Generated state.
+          queryClient.invalidateQueries({ queryKey: deliverableKeys.selected(projectId) }),
         ]);
+
+        // Sent files also land in the project's knowledge base, so refresh its source list.
+        if (attachments.length > 0) {
+          await queryClient.invalidateQueries({ queryKey: knowledgeKeys.sources(projectId) });
+        }
         setPending(null);
       }
     },
