@@ -11,8 +11,21 @@ export const ConversationRepository = (db: Db) => ({
       .orderBy(desc(conversations.updatedAt));
   },
 
-  create({ projectId, userId, title }: { projectId: string; userId: string; title: string }) {
-    return db.insert(conversations).values({ projectId, userId, title }).returning();
+  create({
+    projectId,
+    userId,
+    title,
+    taskId,
+  }: {
+    projectId: string;
+    userId: string;
+    title: string;
+    taskId?: string | null;
+  }) {
+    return db
+      .insert(conversations)
+      .values({ projectId, userId, title, taskId: taskId ?? null })
+      .returning();
   },
 
   /** Owned lookup — a non-owner gets `undefined`, never a row. */

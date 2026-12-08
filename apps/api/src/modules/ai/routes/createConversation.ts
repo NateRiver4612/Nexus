@@ -43,13 +43,14 @@ export const createConversationRoute = defineOpenAPIRoute({
   }),
   handler: async (c) => {
     const { projectId } = c.req.valid('param');
-    const { title } = c.req.valid('json');
+    const { title, taskId } = c.req.valid('json');
     const user = getUser(c);
 
     const conversation = await ConversationService(getDb()).create({
       projectId,
       userId: user.id,
       title,
+      taskId,
     });
 
     return c.json(conversation, 201);

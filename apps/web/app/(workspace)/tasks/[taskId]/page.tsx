@@ -150,6 +150,7 @@ const TaskDetailPage = () => {
   const { data: notes, isLoading: isNotesLoading } = useGetTaskNotes({ variables: taskId });
 
   const noteParam = searchParams.get('noteId');
+  const tabParam = searchParams.get('tab');
   // `?noteId=new` is the explicit blank-note state; with no param we default to the first note.
   const activeNoteId =
     noteParam === 'new'
@@ -234,9 +235,11 @@ const TaskDetailPage = () => {
 
         <div className="min-h-[70vh] pb-5 lg:min-h-0 lg:overflow-hidden">
           <TaskWorkbench
+            key={task.id}
             taskId={task.id}
             projectId={task.project.id}
             noteId={activeNoteId}
+            initialMode={tabParam === 'assistant' ? 'assistant' : 'note'}
             onNoteCreated={showNote}
             onNoteDeleted={() => showNote()}
             onNewNote={() => showNote('new')}

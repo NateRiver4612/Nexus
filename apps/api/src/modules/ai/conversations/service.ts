@@ -7,8 +7,10 @@ import type {
 } from '@nexus/types';
 
 import { ensureExists, InternalError, NotFoundError } from '../../../errors';
+import { referencedStorageKeys, unreferencedStorageKeys } from '../../../storage-references';
 import { ArtifactService } from '../../artifacts/service';
 import { assertProjectAccess } from '../../projects/service';
+import { TaskService } from '../../tasks/service';
 import { AttachmentRepository } from '../attachments/repository';
 import { AttachmentService } from '../attachments/service';
 import { ConversationRepository } from './repository';
@@ -20,6 +22,7 @@ function toConversationView(row: Conversation): ConversationType {
     id: row.id,
     projectId: row.projectId,
     userId: row.userId,
+    taskId: row.taskId,
     title: row.title,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -76,14 +79,25 @@ export function ConversationService(db: Db) {
     projectId,
     userId,
     title,
+    taskId,
   }: {
     projectId: string;
     userId: string;
     title: string;
+    taskId?: string;
   }): Promise<ConversationType> {
     await assertProjectAccess(db, userId, projectId);
 
-    const [row] = await repository.create({ projectId, userId, title });
+    if (taskId) {
+      // A chat's task must belong to the same project, so its artifacts can't be cross-linked.
+      const scope = ensureExists(
+        await TaskService(db).getArtifactScope(taskId),
+        NotFoundError('Task not found.'),
+      );
+      if (scope.projectId !== projectId) throw NotFoundError('Task not found.');
+    }
+
+    const [row] = await repository.create({ projectId, userId, title, taskId });
     return toConversationView(ensureExists(row, InternalError('Failed to create conversation')));
   }
 
@@ -105,8 +119,12 @@ export function ConversationService(db: Db) {
   async function remove({ id, userId }: { id: string; userId: string }) {
     await requireOwned({ id, userId });
 
-    // Attachments always belong to the conversation and are removed with it.
-    const attachmentKeys = await AttachmentService(db).listStorageKeysByConversation(id);
+    // Attachment rows belong to the conversation, but their bytes can be shared with a project
+    // knowledge source (uploads are content-addressed). Delete the rows with the chat; keep the
+    // objects that something else still references.
+    const attachmentKeys = [
+      ...new Set(await AttachmentService(db).listStorageKeysByConversation(id)),
+    ];
 
     // One transaction so the detach and delete can't be split: collect the S3 keys of artifacts
     // this chat owns (a deliverable's artifact is filtered out), detach the deliverable artifacts
@@ -119,9 +137,16 @@ export function ConversationService(db: Db) {
       return keys;
     });
 
+    // The chat's attachment rows are gone, so any remaining reference has another owner.
+    const referenced = await referencedStorageKeys({ db, keys: attachmentKeys });
+    const deletableAttachmentKeys = unreferencedStorageKeys({
+      keys: attachmentKeys,
+      referenced,
+    });
+
     await Promise.all([
       ArtifactService(db).removeStorageObjects(artifactKeys),
-      AttachmentService(db).removeStorageObjects(attachmentKeys),
+      AttachmentService(db).removeStorageObjects(deletableAttachmentKeys),
     ]);
   }
 
