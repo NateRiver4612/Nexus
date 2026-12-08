@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import type { Artifact, ArtifactVersion, Db } from '@nexus/db';
+import type { Artifact, ArtifactRefinement, ArtifactVersion, Db } from '@nexus/db';
 import type {
   ArtifactListItemType,
+  ArtifactRefinementType,
   ArtifactSourceType,
   ArtifactType,
   ArtifactVersionType,
@@ -11,8 +12,14 @@ import type {
 } from '@nexus/types';
 
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
+import { modelForTask } from '../../lib/client';
 import { deleteObject, getObject, presignGetUrl, putObject } from '../../storage';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
+import { getDeepSeekProvider } from '../ai/providers';
+import {
+  ARTIFACT_REFINE_MAX_TOKENS,
+  ARTIFACT_REFINE_SYSTEM_PROMPT,
+} from '../ai/prompts/artifactRefine';
 import {
   deleteThumbnail,
   getThumbnailUrl as presignThumbnailUrl,
@@ -20,8 +27,9 @@ import {
   type ThumbnailResult,
 } from '../../thumbnails';
 import { enqueueThumbnail } from '../../thumbnails/queue';
-import { artifactTypeForFile } from './mime';
+import { ArtifactFolderRepository } from '../artifact-folders/repository';
 import { ArtifactRepository } from './repository';
+import type { ArtifactListItemRow } from './repository';
 
 /** Generated text is held in memory and sent to S3 in one piece, so it needs a ceiling. */
 export const MAX_ARTIFACT_CONTENT_BYTES = 1024 * 1024;
@@ -37,6 +45,9 @@ type ArtifactCreateInput = Omit<CreateArtifactInputType, 'conversationId'> & {
   projectId: string;
   // Set when the artifact is generated for a deliverable; null for plain chat files.
   deliverableId?: string | null;
+  // Set when the file was created in a task chat, so it can be filtered by task/milestone.
+  taskId?: string | null;
+  milestoneId?: string | null;
 };
 
 /**
@@ -64,12 +75,35 @@ export function ArtifactService(db: Db) {
     return rows.map(toListView);
   }
 
+  /** Workspace-wide listing for the global artifacts page. */
+  async function listWorkspace({
+    userId,
+    projectId,
+    folderId,
+    milestoneId,
+  }: {
+    userId: string;
+    projectId?: string;
+    folderId?: string;
+    milestoneId?: string;
+  }): Promise<ArtifactListItemType[]> {
+    const rows = await repository.listForWorkspace({
+      userId,
+      projectId,
+      folderId,
+      milestoneId,
+    });
+    return rows.map(toListView);
+  }
+
   async function create(input: ArtifactCreateInput, userId: string): Promise<ArtifactType> {
     // `status` is left to the DB default; only the generation flow marks an artifact `ready`.
     const rows = await repository.insert({
       projectId: input.projectId,
       conversationId: input.conversationId,
       deliverableId: input.deliverableId ?? null,
+      taskId: input.taskId ?? null,
+      milestoneId: input.milestoneId ?? null,
       name: input.name,
       type: input.type,
       createdBy: userId,
@@ -108,16 +142,45 @@ export function ArtifactService(db: Db) {
   }
 
   async function update(id: string, input: UpdateArtifactInputType): Promise<ArtifactType> {
+    const existing = ensureExists(
+      await repository.getById(id),
+      NotFoundError('Artifact not found.'),
+    );
+
+    // Links must stay inside the artifact's own project; null clears them.
+    if (input.folderId) {
+      const folder = ensureExists(
+        await ArtifactFolderRepository(db).getById(input.folderId),
+        NotFoundError('Folder not found.'),
+      );
+      ensure(
+        folder.projectId === existing.projectId,
+        ValidationError('Folder belongs to another project.'),
+      );
+    }
+    if (input.milestoneId) {
+      ensure(
+        (await repository.getMilestoneProjectId(input.milestoneId)) === existing.projectId,
+        ValidationError('Milestone belongs to another project.'),
+      );
+    }
+    if (input.taskId) {
+      ensure(
+        (await repository.getTaskProjectId(input.taskId)) === existing.projectId,
+        ValidationError('Task belongs to another project.'),
+      );
+    }
+
     // Only set what was sent: drizzle throws on an empty `.set({})`.
     const patch = {
       ...(input.name !== undefined && { name: input.name }),
       ...(input.type !== undefined && { type: input.type }),
+      ...(input.folderId !== undefined && { folderId: input.folderId }),
+      ...(input.milestoneId !== undefined && { milestoneId: input.milestoneId }),
+      ...(input.taskId !== undefined && { taskId: input.taskId }),
     };
 
-    const row =
-      Object.keys(patch).length === 0
-        ? await repository.getById(id)
-        : await repository.update(id, patch);
+    const row = Object.keys(patch).length === 0 ? existing : await repository.update(id, patch);
 
     return toView(ensureExists(row, NotFoundError('Artifact not found.')));
   }
@@ -156,6 +219,8 @@ export function ArtifactService(db: Db) {
           projectId: input.projectId,
           conversationId: input.conversationId,
           deliverableId: input.deliverableId ?? null,
+          taskId: input.taskId ?? null,
+          milestoneId: input.milestoneId ?? null,
           name: input.name,
           type: input.type,
           status: 'ready',
@@ -182,85 +247,6 @@ export function ArtifactService(db: Db) {
       await discardObject(storageKey);
       throw error;
     }
-  }
-
-  /**
-   * Saves an already-uploaded chat attachment as an artifact without copying its bytes: the
-   * version points at the attachment's S3 key and records `sourceAttachmentId`, so deleting the
-   * artifact alone must never delete the shared object.
-   */
-  async function saveAttachment({
-    attachment,
-    projectId,
-    conversationId,
-    userId,
-  }: {
-    attachment: { id: string; name: string; storageKey: string; mimeType: string; size: number };
-    projectId: string;
-    conversationId: string;
-    userId: string;
-  }): Promise<ArtifactWriteResult> {
-    const name = attachment.name;
-    const type = artifactTypeForFile({ mimeType: attachment.mimeType, name });
-    const existing = await repository.findByConversationAndName({ conversationId, name });
-
-    if (!existing) {
-      const artifact = await db.transaction(async (tx) => {
-        const txRepository = ArtifactRepository(tx);
-
-        const rows = await txRepository.insert({
-          projectId,
-          conversationId,
-          name,
-          type,
-          status: 'ready',
-          createdBy: userId,
-        });
-        const row = ensureExists(rows[0], NotFoundError('Artifact not found.'));
-
-        await txRepository.insertVersion({
-          artifactId: row.id,
-          version: 1,
-          storageKey: attachment.storageKey,
-          sourceAttachmentId: attachment.id,
-          mimeType: attachment.mimeType,
-          size: attachment.size,
-          sources: [],
-          createdBy: userId,
-        });
-
-        return row;
-      });
-
-      return { artifact: toView(artifact), version: 1 };
-    }
-
-    const { artifact, version } = await db.transaction(async (tx) => {
-      const txRepository = ArtifactRepository(tx);
-
-      ensureExists(await txRepository.lockById(existing.id), NotFoundError('Artifact not found.'));
-      const next = (await txRepository.latestVersionNumber(existing.id)) + 1;
-
-      await txRepository.insertVersion({
-        artifactId: existing.id,
-        version: next,
-        storageKey: attachment.storageKey,
-        sourceAttachmentId: attachment.id,
-        mimeType: attachment.mimeType,
-        size: attachment.size,
-        sources: [],
-        createdBy: userId,
-      });
-      // The newest version can be a different kind of file; keep the artifact label honest.
-      const updated = await txRepository.update(existing.id, { status: 'ready', type });
-
-      return {
-        artifact: ensureExists(updated, NotFoundError('Artifact not found.')),
-        version: next,
-      };
-    });
-
-    return { artifact: toView(artifact), version };
   }
 
   /** Saves new content as the next version (v2, v3, …) of an existing artifact. */
@@ -313,6 +299,9 @@ export function ArtifactService(db: Db) {
         // Re-saving `ready` also bumps `updatedAt`, so the list reflects the edit.
         const updated = await txRepository.update(artifactId, { status: 'ready' });
 
+        // A new version invalidates any proposal based on an older one (apply does this too).
+        await txRepository.deleteRefinement(artifactId);
+
         return {
           artifact: ensureExists(updated, NotFoundError('Artifact not found.')),
           version: next,
@@ -327,6 +316,168 @@ export function ArtifactService(db: Db) {
       await discardObject(storageKey);
       throw error;
     }
+  }
+
+  /**
+   * Saves a manual text edit as the next version, keeping the current version's MIME type and
+   * sources. The client sends only the text, so a manual edit can't change the file's format or
+   * its citations.
+   */
+  async function saveTextVersion({
+    artifactId,
+    content,
+    userId,
+  }: {
+    artifactId: string;
+    content: string;
+    userId: string;
+  }): Promise<ArtifactWriteResult> {
+    const current = ensureExists(
+      await repository.getVersion({ artifactId }),
+      NotFoundError('Artifact version not found.'),
+    );
+    ensure(isTextLikeMime(current.mimeType), ValidationError('Only text artifacts can be edited.'));
+
+    return addVersion({
+      artifactId,
+      content,
+      mimeType: current.mimeType,
+      sources: current.sources,
+      userId,
+    });
+  }
+
+  /**
+   * Proposes an AI rewrite of one text version. Returns the proposal only — nothing is saved until
+   * the user approves it through `saveTextVersion`. The model sees the file's current text and the
+   * user's instruction; the result is size-checked but not schema-validated (it is free text).
+   */
+  async function refineWithAi({
+    artifactId,
+    version,
+    instruction,
+  }: {
+    artifactId: string;
+    version?: number;
+    instruction: string;
+  }): Promise<{ content: string; mimeType: string; version: number }> {
+    const artifact = ensureExists(
+      await repository.getById(artifactId),
+      NotFoundError('Artifact not found.'),
+    );
+    const current = ensureExists(
+      await repository.getVersion({ artifactId, version }),
+      NotFoundError('Artifact version not found.'),
+    );
+    ensure(
+      isTextLikeMime(current.mimeType),
+      ValidationError('Only text artifacts can be refined.'),
+    );
+
+    const object = await getObject(current.storageKey);
+    const currentText = object.body.toString('utf8');
+
+    const generated = await getDeepSeekProvider().generateText({
+      model: modelForTask('rewrite'),
+      messages: [
+        { role: 'system', content: ARTIFACT_REFINE_SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: `File: ${artifact.name}\n\nInstruction:\n${instruction}\n\nCurrent content:\n${currentText}`,
+        },
+      ],
+      maxTokens: ARTIFACT_REFINE_MAX_TOKENS,
+      retries: 1,
+    });
+
+    const refined = generated.text.trim();
+    ensure(refined.length > 0, ValidationError('The AI returned no content. Try again.'));
+    ensure(
+      Buffer.byteLength(refined, 'utf8') <= MAX_ARTIFACT_CONTENT_BYTES,
+      ValidationError(
+        `The refined artifact is too large (max ${MAX_ARTIFACT_CONTENT_BYTES / 1024 / 1024} MB).`,
+      ),
+    );
+
+    return { content: refined, mimeType: current.mimeType, version: current.version };
+  }
+
+  /** The artifact's pending refinement, if one is waiting for approval. */
+  async function getRefinement(artifactId: string): Promise<ArtifactRefinementType | undefined> {
+    const row = await repository.getRefinement(artifactId);
+    return row ? toRefinementView(row) : undefined;
+  }
+
+  async function saveRefinement({
+    artifactId,
+    baseVersion,
+    instruction,
+    content,
+    mimeType,
+    userId,
+  }: {
+    artifactId: string;
+    baseVersion: number;
+    instruction: string;
+    content: string;
+    mimeType: string;
+    userId: string;
+  }): Promise<ArtifactRefinementType> {
+    const rows = await repository.upsertRefinement({
+      artifactId,
+      baseVersion,
+      instruction,
+      content,
+      mimeType,
+      createdBy: userId,
+    });
+    return toRefinementView(ensureExists(rows[0], NotFoundError('Refinement not found.')));
+  }
+
+  async function discardRefinement(artifactId: string) {
+    await repository.deleteRefinement(artifactId);
+  }
+
+  /**
+   * Saves the pending proposal as a new version. `addVersion` deletes the refinement in the
+   * same transaction, so applying twice can't duplicate the version.
+   */
+  async function applyRefinement({
+    artifactId,
+    userId,
+    content,
+  }: {
+    artifactId: string;
+    userId: string;
+    /** Edited proposal text; omit to apply the stored AI text unchanged. */
+    content?: string;
+  }): Promise<ArtifactWriteResult> {
+    const refinement = ensureExists(
+      await repository.getRefinement(artifactId),
+      NotFoundError('Refinement not found.'),
+    );
+    const base = ensureExists(
+      await repository.getVersion({ artifactId, version: refinement.baseVersion }),
+      NotFoundError('Artifact version not found.'),
+    );
+
+    if (content !== undefined) {
+      ensure(content.length > 0, ValidationError('The edited artifact is empty.'));
+      ensure(
+        Buffer.byteLength(content, 'utf8') <= MAX_ARTIFACT_CONTENT_BYTES,
+        ValidationError(
+          `The edited artifact is too large (max ${MAX_ARTIFACT_CONTENT_BYTES / 1024 / 1024} MB).`,
+        ),
+      );
+    }
+
+    return addVersion({
+      artifactId,
+      content: content ?? refinement.content,
+      mimeType: refinement.mimeType,
+      sources: base.sources,
+      userId,
+    });
   }
 
   /**
@@ -377,6 +528,9 @@ export function ArtifactService(db: Db) {
           // The version now owns a freshly written object rather than borrowing the attachment's.
           sourceAttachmentId: null,
         });
+
+        // Rewriting the content invalidates any proposal based on the old text.
+        await txRepository.deleteRefinement(artifactId);
 
         return ensureExists(
           await txRepository.update(artifactId, { status: 'ready' }),
@@ -527,14 +681,20 @@ export function ArtifactService(db: Db) {
 
   return {
     list,
+    listWorkspace,
     create,
     findByName,
     findByDeliverable,
     findByDeliverableName,
     update,
-    saveAttachment,
     createWithContent,
     addVersion,
+    saveTextVersion,
+    refineWithAi,
+    getRefinement,
+    saveRefinement,
+    discardRefinement,
+    applyRefinement,
     replaceVersionContent,
     getContent,
     getFile,
@@ -611,6 +771,9 @@ function toView(row: Artifact): ArtifactType {
     projectId: row.projectId,
     conversationId: row.conversationId,
     deliverableId: row.deliverableId,
+    folderId: row.folderId,
+    milestoneId: row.milestoneId,
+    taskId: row.taskId,
     name: row.name,
     type: row.type,
     status: row.status,
@@ -620,8 +783,35 @@ function toView(row: Artifact): ArtifactType {
   };
 }
 
-function toListView(row: Artifact & { latestVersion: number | null }): ArtifactListItemType {
-  return { ...toView(row), latestVersion: row.latestVersion };
+function toListView(row: ArtifactListItemRow): ArtifactListItemType {
+  return {
+    ...toView(row),
+    latestVersion: row.latestVersion,
+    latestSize: row.latestSize,
+    latestMimeType: row.latestMimeType,
+    folderName: row.folderName,
+    folderSlug: row.folderSlug,
+    milestoneTitle: row.milestoneTitle,
+    taskTitle: row.taskTitle,
+    deliverableName: row.deliverableName,
+    deliverableDescription: row.deliverableDescription,
+    projectName: row.projectName,
+    pendingRefinementId: row.pendingRefinementId,
+  };
+}
+
+function toRefinementView(row: ArtifactRefinement): ArtifactRefinementType {
+  return {
+    id: row.id,
+    artifactId: row.artifactId,
+    baseVersion: row.baseVersion,
+    instruction: row.instruction,
+    content: row.content,
+    mimeType: row.mimeType,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 function toVersionView(row: ArtifactVersion): ArtifactVersionType {

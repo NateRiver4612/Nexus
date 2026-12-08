@@ -214,6 +214,8 @@ export const createArtifactTool = defineTool({
         input: {
           projectId: ctx.projectId,
           conversationId: ctx.conversationId,
+          taskId: ctx.taskId,
+          milestoneId: ctx.milestoneId,
           ...(deliverable ? { deliverableId: deliverable.id } : {}),
           name,
           type,

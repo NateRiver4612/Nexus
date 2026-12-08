@@ -1,6 +1,6 @@
 import { createRoute, defineOpenAPIRoute } from '@hono/zod-openapi';
 
-import { errorResponseSchema, idParamsSchema, okSchema } from '@nexus/zod-schemas';
+import { artifactIdParamsSchema, errorResponseSchema, okSchema } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
 
 import { getArtifact } from '../../../lib/hono-context';
@@ -11,11 +11,11 @@ import { ArtifactService } from '../service';
 export const deleteArtifactRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'delete',
-    path: '/{id}',
+    path: '/{artifactId}',
     security: bearerSecurity,
     middleware: [requireArtifactAccess],
     request: {
-      params: idParamsSchema,
+      params: artifactIdParamsSchema,
     },
     responses: {
       200: {

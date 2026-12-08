@@ -30,6 +30,20 @@ export const taskIdParamsSchema = z.object({
   }),
 });
 
+export const artifactIdParamsSchema = z.object({
+  artifactId: idSchema.openapi({
+    param: { name: 'artifactId', in: 'path' },
+    example: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+  }),
+});
+
+export const folderIdParamsSchema = z.object({
+  folderId: idSchema.openapi({
+    param: { name: 'folderId', in: 'path' },
+    example: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+  }),
+});
+
 export const errorType = z.enum(['AuthError', 'ValidationError', 'NotFoundError', 'ServerError']);
 
 export const errorSchema = z
