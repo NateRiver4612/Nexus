@@ -1,3 +1,11 @@
+'use client';
+
+import { useParams } from 'next/navigation';
+
+import { ArtifactsView } from '@/components/artifacts/ArtifactsView';
+
 export default function Page() {
-  return <h1>artifacts</h1>;
+  const { projectId } = useParams<{ projectId: string }>();
+
+  return <ArtifactsView projectId={projectId} />;
 }

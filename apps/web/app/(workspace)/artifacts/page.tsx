@@ -1,3 +1,5 @@
+import { ArtifactsView } from '@/components/artifacts/ArtifactsView';
+
 export default function Page() {
-  return <h1 className="text-xl font-semibold">artifacts</h1>;
+  return <ArtifactsView />;
 }
