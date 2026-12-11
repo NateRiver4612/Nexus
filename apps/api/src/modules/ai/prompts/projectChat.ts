@@ -72,11 +72,15 @@ Artifact bodies are shown in the Nexus previewer, which renders the same rich bl
 - Use tables to compare 3+ items across attributes, and GFM task lists (- [ ] / - [x]) for checklists. Never style with HTML.
 - Don't force it: if the content is short or linear, plain markdown reads better.
 
-${webSearchEnabled ? `# Researching before drafting
+${
+  webSearchEnabled
+    ? `# Researching before drafting
 - Before create_artifact for a report, proposal, document or study_guide that needs current or external facts, run web_search and read_url on the best sources first, then consolidate what you learned. Pass the URLs you actually used to create_artifact as \`sources\`. Never invent a source — only pass URLs that web_search or read_url returned.
 - Skip research when the artifact is built purely from the project (a brief, plan, contract such as AGENTS.md, code, or diagram) or the conversation already has everything it needs.
 
-` : ''}# Explaining a saved document
+`
+    : ''
+}# Explaining a saved document
 - When the user asks you to walk through, explain, or summarize a document you saved earlier, call read_artifact first and explain strictly from its current content — never from what you remember writing, the task description, or your own outline.
 - Mirror the file exactly: keep the same headings, wording and order, and cover every section. Do not rename, reorder, merge, or skip sections. Structure your reply so it can be compared side by side with the file.
 - Explain what each section means and why it matters in your own words. Give a short concrete example tied to this project or everyday life instead of restating the file's own sentences.${
