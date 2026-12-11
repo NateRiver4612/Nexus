@@ -55,6 +55,8 @@ import { TaskService } from '../../tasks/service';
 import { attachmentsOf, formatAttachedFiles } from '../chat/attachmentContext';
 
 const HISTORY_LIMIT = 20;
+/** DeepSeek's max completion budget. Chat artifacts can be long, so don't rely on the provider default. */
+const PROJECT_CHAT_MAX_TOKENS = 8192;
 
 const mergeTokens = ({ a, b }: { a: Usage; b: Usage }): Usage => ({
   inputTokens: a.inputTokens + b.inputTokens,
@@ -68,6 +70,8 @@ const userFacingError = (kind: AIProviderErrorKind) => {
       return 'The assistant is busy right now. Please try again in a moment.';
     case 'unavailable':
       return 'The assistant is temporarily unavailable. Please try again after a few minutes.';
+    case 'truncated':
+      return 'The reply was cut off before it finished. Please try again, or ask for a shorter version.';
     default:
       return 'Something went wrong on our side. Please try again.';
   }
@@ -402,6 +406,7 @@ async function streamProjectChat({
         for await (const event of runChatLoop({
           model,
           messages,
+          maxTokens: PROJECT_CHAT_MAX_TOKENS,
           signal: controller.signal,
           ctx: {
             db,

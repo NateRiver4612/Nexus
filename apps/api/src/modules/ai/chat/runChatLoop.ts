@@ -9,6 +9,7 @@ import type {
   ToolResult,
 } from '../types';
 import { z } from '@hono/zod-openapi';
+import { AIProviderError } from '../providers/deepseek/errors';
 import { truncate } from './contextBuilder';
 
 /** Model calls per turn. The last one runs without tools so the turn always ends in an answer. */
@@ -68,6 +69,7 @@ export async function* runChatLoop({
   tools,
   ctx,
   signal,
+  maxTokens,
 }: {
   provider: AIProvider;
   model: string;
@@ -75,6 +77,8 @@ export async function* runChatLoop({
   tools: Tool[];
   ctx: ToolContext;
   signal: AbortSignal;
+  /** Completion-token budget for each model call; unset falls back to the provider default. */
+  maxTokens?: number;
 }): AsyncGenerator<ChatLoopEvent> {
   // Copy, don't mutate the caller's messages:
   //   [...input, assistant turn, tool result, assistant turn, …]
@@ -107,6 +111,7 @@ export async function* runChatLoop({
       messages: conversation,
       tools: isLast ? undefined : toolDefs, // undefined on the final pass → text-only answer
       signal,
+      maxTokens,
       retries: CHAT_MAX_RETRIES,
     })) {
       if (event.type === 'text-delta') {
@@ -132,8 +137,22 @@ export async function* runChatLoop({
       }
     }
 
-    // Aborted by the client, or the model answered in text → this turn is done.
-    if (signal.aborted || calls.length === 0) return;
+    // Aborted by the client → stop quietly.
+    if (signal.aborted) return;
+
+    // No tool call, but the reply hit the token limit: the text is incomplete and there is
+    // nothing to run. This is what a large DSML tool call cut off mid-block looks like (the
+    // markup is buffered, so the user sees prose and then silence). Surface it as a failure
+    // instead of letting the partial reply pass as a normal answer.
+    if (calls.length === 0) {
+      if (cutOff) {
+        throw new AIProviderError(
+          'truncated',
+          'Reply was cut off before it finished (finish_reason: length)',
+        );
+      }
+      return;
+    }
 
     // Why wait until the stream ends: the next request must contain ONE assistant message listing
     // all tool calls, then one `tool` message per call. Until the stream ends we don't know how many
