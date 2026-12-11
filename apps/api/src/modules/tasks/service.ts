@@ -162,7 +162,25 @@ export function TaskService(db: Db) {
     return row ? toNoteView(row) : undefined;
   }
 
-  return { getDetail, complete, update, listNotes, getNote, createNote, updateNote, deleteNote };
+  /** Project + milestone a task belongs to, for artifacts created in a task conversation. */
+  async function getArtifactScope(
+    taskId: string,
+  ): Promise<{ projectId: string; milestoneId: string | null } | undefined> {
+    const task = await repository.getById(taskId);
+    return task ? { projectId: task.projectId, milestoneId: task.milestoneId } : undefined;
+  }
+
+  return {
+    getDetail,
+    complete,
+    update,
+    listNotes,
+    getNote,
+    createNote,
+    updateNote,
+    deleteNote,
+    getArtifactScope,
+  };
 }
 
 function toNoteView(row: TaskNote): TaskNoteType {
