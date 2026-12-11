@@ -12,6 +12,7 @@ import {
 
 import { idColumn, timestamps } from './columns';
 import { projects } from './projects';
+import { tasks } from './planner';
 import { users } from './users';
 
 export type MessageMetadata = Record<string, unknown>;
@@ -19,7 +20,8 @@ export type MessageMetadata = Record<string, unknown>;
 export const messageRole = pgEnum('message_role', ['user', 'assistant', 'system']);
 
 /**
- * AI conversations are project-scoped.
+ * AI conversations are project-scoped. `taskId` marks a chat opened from a task so files
+ * created in it inherit that task (and its milestone); null means a project-level chat.
  */
 export const conversations = pgTable(
   'conversations',
@@ -31,11 +33,13 @@ export const conversations = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     title: varchar('title', { length: 255 }).notNull().default('New conversation'),
     ...timestamps,
   },
   (table) => [
     index('conversations_project_user_idx').on(table.projectId, table.userId, table.updatedAt),
+    index('conversations_task_idx').on(table.taskId),
   ],
 );
 

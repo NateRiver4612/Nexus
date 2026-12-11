@@ -18,6 +18,8 @@ type TaskWorkbenchProps = {
   projectId: string;
   /** Active note; absent means a new, unsaved note. */
   noteId?: string;
+  /** Opens the workbench on this tab; used by deep links that jump straight to the chat. */
+  initialMode?: TaskWorkbenchMode;
   onNoteCreated?: (noteId: string) => void;
   onNoteDeleted?: () => void;
   onNewNote?: () => void;
@@ -29,15 +31,16 @@ const TaskWorkbench = ({
   taskId,
   projectId,
   noteId,
+  initialMode = 'note',
   onNoteCreated,
   onNoteDeleted,
   onNewNote,
   className,
 }: TaskWorkbenchProps) => {
-  const [mode, setMode] = useState<TaskWorkbenchMode>('note');
+  const [mode, setMode] = useState<TaskWorkbenchMode>(initialMode);
   // Mount the assistant on first open, then keep it alive so returning to the tab never
   // remounts ChatPanel (which would drop the stream, scroll position, and message state).
-  const [assistantMounted, setAssistantMounted] = useState(false);
+  const [assistantMounted, setAssistantMounted] = useState(initialMode === 'assistant');
 
   const selectMode = useCallback((next: TaskWorkbenchMode) => {
     setMode(next);
@@ -80,7 +83,7 @@ const TaskWorkbench = ({
               mode !== 'assistant' && 'invisible pointer-events-none',
             )}
           >
-            <TaskAssistantPanel projectId={projectId} headerEnd={headerTabs} />
+            <TaskAssistantPanel projectId={projectId} taskId={taskId} headerEnd={headerTabs} />
           </div>
         )}
       </Card>

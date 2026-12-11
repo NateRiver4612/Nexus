@@ -65,6 +65,11 @@ export const artifacts = pgTable(
     deliverableId: uuid('deliverable_id').references(() => deliverables.id, {
       onDelete: 'cascade',
     }),
+    // Optional organization. Null means "workspace files" (no folder).
+    folderId: uuid('folder_id').references(() => artifactFolders.id, { onDelete: 'set null' }),
+    // Optional planning link so the artifacts page can group/filter by milestone or task.
+    milestoneId: uuid('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
     name: varchar('name', { length: 255 }).notNull(),
     type: artifactType('type').notNull(),
     status: artifactStatus('status').notNull().default('queued'),

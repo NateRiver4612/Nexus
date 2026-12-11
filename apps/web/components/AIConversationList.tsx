@@ -1,11 +1,14 @@
 'use client';
 
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 
-import type { ConversationType, MessageType } from '@nexus/types';
+import type {
+  ConversationType,
+  DeliverableType,
+  KnowledgeSourceType,
+} from '@nexus/types';
 
-import { getMessages } from '@/api/ai';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -14,29 +17,53 @@ import {
   useGetConversations,
   useUpdateConversation,
 } from '@/hooks/useAi';
-import { cn, downloadTextFile, slugify } from '@/lib/utils';
+import { useGetSelectedDeliverables } from '@/hooks/useDeliverables';
+import { useGetKnowledgeSources } from '@/hooks/useKnowledge';
+import { downloadConversationTranscript } from '@/lib/conversation';
+import { cn } from '@/lib/utils';
 
 import { AIConversationActionsMenu } from './AIConversationActionsMenu';
 import DeleteConfirmDialog from './DeleteConfirmDialog';
 
-/** Pages through the whole transcript; the API returns it newest-page first. */
-async function getAllMessages(conversationId: string): Promise<MessageType[]> {
-  const all: MessageType[] = [];
-  let cursor: number | undefined;
-
-  for (;;) {
-    const page = await getMessages(conversationId, {
-      limit: 100,
-      ...(cursor !== undefined ? { cursor } : {}),
-    });
-    all.push(...page.messages);
-
-    if (!page.hasMore || page.nextCursor === null || page.nextCursor === cursor) break;
-    cursor = page.nextCursor;
+/** One headline status for the selected deliverables: generated, drafting, or still planned. */
+const summarizeDeliverables = (deliverables: DeliverableType[]): string => {
+  if (deliverables.length === 0) return 'None';
+  if (deliverables.every((deliverable) => deliverable.artifactId)) return 'Generated';
+  if (
+    deliverables.some(
+      (deliverable) =>
+        deliverable.artifactStatus === 'queued' || deliverable.artifactStatus === 'generating',
+    )
+  ) {
+    return 'Drafting';
   }
+  return 'Planned';
+};
 
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
+/** A short noun for the kind of material a project holds, e.g. "Notes", "Docs", "Links". */
+const summarizeSources = (sources: KnowledgeSourceType[]): string => {
+  if (sources.length === 0) return 'None';
+
+  const types = new Set(sources.map((source) => source.sourceType));
+  if (types.size > 1) return 'Sources';
+
+  const [type] = types;
+  if (type === 'audio') return 'Audio';
+  if (type === 'video') return 'Video';
+  if (type === 'copied_text') return 'Notes';
+  if (type === 'url' || type === 'youtube') return 'Links';
+  return 'Docs';
+};
+
+/** One KPI-style tile in the Workspace Context card. */
+const ContextTile = ({ label, value }: { label: string; value: string }) => (
+  <div className="min-w-0 rounded-xl border border-border/60 bg-surface px-2.5 py-2">
+    <p className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+      {label}
+    </p>
+    <p className="mt-0.5 truncate text-xs font-bold text-foreground">{value}</p>
+  </div>
+);
 
 export function AIConversationList({
   projectId,
@@ -50,8 +77,18 @@ export function AIConversationList({
   onDeleted: (id: string) => void;
 }) {
   const { data: conversations, isLoading } = useGetConversations({ variables: projectId });
+  // Task chats belong to the task workbench; the project Assistant hides them.
+  const projectConversations = conversations?.filter((conversation) => conversation.taskId === null);
   const createConversation = useCreateConversation(projectId);
   const updateConversation = useUpdateConversation(projectId);
+
+  // The footer summarizes the whole project, so it stays independent of the open thread.
+  const { data: deliverables, isLoading: deliverablesLoading } = useGetSelectedDeliverables({
+    variables: projectId,
+  });
+  const { data: sources, isLoading: sourcesLoading } = useGetKnowledgeSources({
+    variables: projectId,
+  });
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -78,7 +115,7 @@ export function AIConversationList({
     if (!renamingId) return;
 
     const title = draftTitle.trim();
-    const currentTitle = conversations?.find(
+    const currentTitle = projectConversations?.find(
       (conversation) => conversation.id === renamingId,
     )?.title;
 
@@ -103,16 +140,7 @@ export function AIConversationList({
 
   const downloadConversation = async (conversation: ConversationType) => {
     try {
-      const messages = await getAllMessages(conversation.id);
-      const body = messages
-        .filter((message) => message.role !== 'system')
-        .map((message) => `${message.role === 'user' ? 'User' : 'Assistant'}: ${message.content}`)
-        .join('\n\n');
-
-      downloadTextFile({
-        filename: `${slugify(conversation.title) || 'conversation'}.txt`,
-        content: `${conversation.title}\n\n${body}\n`,
-      });
+      await downloadConversationTranscript(conversation);
     } catch (err) {
       console.error('[conversation] download failed', err);
     }
@@ -133,33 +161,45 @@ export function AIConversationList({
     }
   };
 
+  const deliverableCount = deliverables?.length ?? 0;
+  const sourceCount = sources?.length ?? 0;
+  const contextLoading = deliverablesLoading || sourcesLoading;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-3">
       <Button
         onClick={startThread}
-        variant="outline"
+        size="sm"
+        variant="ghost"
         isLoading={createConversation.isPending}
-        className="w-full"
+        className="w-full justify-start"
       >
         <Plus className="size-4" /> New chat
       </Button>
 
+      <div className="flex items-center justify-between px-1 pt-2">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+          Conversations
+        </p>
+      </div>
+
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
         {isLoading ? (
           <>
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-16 w-full rounded-2xl" />
+            <Skeleton className="h-16 w-full rounded-2xl" />
           </>
         ) : (
-          conversations?.map((conversation) => {
+          projectConversations?.map((conversation) => {
             const isRenaming = conversation.id === renamingId;
+            const isActive = conversation.id === selectedId;
 
             return (
               <div
                 key={conversation.id}
                 className={cn(
-                  'group flex items-center gap-1 rounded-lg pr-1 hover:bg-accent',
-                  conversation.id === selectedId && 'bg-accent',
+                  'group flex items-center gap-1 rounded-lg pr-1 hover:bg-secondary transition-colors',
+                  isActive && 'bg-accent hover:bg-accent',
                 )}
               >
                 {isRenaming ? (
@@ -178,12 +218,16 @@ export function AIConversationList({
                   <>
                     <button
                       onClick={() => onSelect(conversation.id)}
-                      className={cn(
-                        'min-w-0 flex-1 cursor-pointer truncate px-3 py-2 text-left text-sm',
-                        conversation.id === selectedId && 'font-medium',
-                      )}
+                      className="min-w-0 flex-1 cursor-pointer px-3 py-2 text-left"
                     >
-                      {conversation.title}
+                      <p
+                        className={cn(
+                          'truncate text-sm',
+                          isActive ? 'font-medium text-foreground' : ' text-foreground',
+                        )}
+                      >
+                        {conversation.title}
+                      </p>
                     </button>
                     <AIConversationActionsMenu
                       onDownload={() => downloadConversation(conversation)}
@@ -199,6 +243,36 @@ export function AIConversationList({
             );
           })
         )}
+      </div>
+
+      <div className="shrink-0 rounded-2xl border border-primary/40 bg-primary-subtle p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-foreground">
+            <Sparkles className="size-3.5 text-primary-foreground" aria-hidden="true" />
+            Workspace Context
+          </span>
+          <span
+            className={cn(
+              'rounded-pill px-2 py-0.5 text-[10px] font-bold',
+              contextLoading
+                ? 'bg-muted text-muted-foreground'
+                : 'bg-success-soft text-success-foreground',
+            )}
+          >
+            {contextLoading ? 'Syncing' : 'Synced'}
+          </span>
+        </div>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <ContextTile
+            label="Deliverable"
+            value={`${deliverableCount} · ${summarizeDeliverables(deliverables ?? [])}`}
+          />
+          <ContextTile
+            label="Sources"
+            value={`${sourceCount} · ${summarizeSources(sources ?? [])}`}
+          />
+        </div>
       </div>
 
       <DeleteConfirmDialog

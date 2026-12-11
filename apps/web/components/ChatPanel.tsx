@@ -10,8 +10,8 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import type { ArtifactRefType, ChatAttachmentType } from '@nexus/types';
-import { Paperclip, SendHorizontal, Square } from 'lucide-react';
+import type { ArtifactRefType, ChatAttachmentType, DeliverableType } from '@nexus/types';
+import { Paperclip, Send, Square } from 'lucide-react';
 import { fileSchema } from '@nexus/zod-schemas';
 
 import { Button } from '@/components/ui/button';
@@ -19,10 +19,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { useGetMessages, useSendMessage, useUploadAttachment } from '@/hooks/useAi';
 import { deleteAttachment } from '@/api/attachments';
+import { cn } from '@/lib/utils';
 import { ChatMessage, artifactsOf, attachmentsOf, citationsOf, questionsOf } from './ChatMessage';
 import { ChatAttachmentDialog, type ChatAttachmentTarget } from './ChatAttachmentDialog';
 import { ChatAttachmentCardSkeleton, ChatAttachmentChip } from './ChatAttachmentChip';
 import { ChatSendContext } from './ChatSendContext';
+import { DeliverablePromptStarter, buildDeliverableQuickActions } from './DeliverablePromptStarter';
 
 const ACCEPTED_EXTENSIONS =
   '.pdf,.docx,.xlsx,.csv,.json,.txt,.md,.jpg,.jpeg,.png,.webp,.mp3,.m4a,.wav,.webm,.ogg,.flac';
@@ -46,6 +48,7 @@ function ChatPanelImpl({
   onOpenArtifact,
   initialMessage,
   onInitialMessageSent,
+  deliverable,
 }: {
   projectId: string;
   conversationId: string;
@@ -54,6 +57,8 @@ function ChatPanelImpl({
   /** A message to send once on mount, e.g. "Generate X" from a deliverable card. */
   initialMessage?: { content: string; deliverableId?: string };
   onInitialMessageSent?: () => void;
+  /** When set, the empty state offers its suggested prompts and quick actions. */
+  deliverable?: DeliverableType | null;
 }) {
   const { data, isLoading } = useGetMessages({
     variables: { conversationId },
@@ -74,9 +79,11 @@ function ChatPanelImpl({
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messages = data?.messages ?? [];
 
   const isUploading = attachments.some((attachment) => attachment.status === 'uploading');
+  const quickActions = deliverable ? buildDeliverableQuickActions(deliverable) : [];
 
   const chatSend = useMemo(
     () => ({
@@ -235,6 +242,12 @@ function ChatPanelImpl({
     }
   };
 
+  // A suggested prompt fills the composer instead of sending, so it can be edited first.
+  const choosePrompt = (prompt: string) => {
+    setDraft(prompt);
+    textareaRef.current?.focus();
+  };
+
   return (
     <div
       className="relative flex h-full min-h-0 flex-col"
@@ -268,9 +281,13 @@ function ChatPanelImpl({
               <Skeleton className="h-16 w-2/3" />
             </>
           ) : messages.length === 0 && !pending ? (
-            <p className="pt-10 text-center text-sm text-muted-foreground">
-              Ask anything about this project.
-            </p>
+            deliverable ? (
+              <DeliverablePromptStarter deliverable={deliverable} onSelectPrompt={choosePrompt} />
+            ) : (
+              <p className="pt-10 text-center text-sm text-muted-foreground">
+                Ask anything about this project.
+              </p>
+            )
           ) : (
             messages.map((message) => {
               const questionState = questionStates.get(message.id);
@@ -369,17 +386,40 @@ function ChatPanelImpl({
           </div>
         )}
 
-        <div className="flex items-end gap-2">
+        {quickActions.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {quickActions.map((action, index) => (
+              <button
+                key={action.label}
+                type="button"
+                onClick={() => choosePrompt(action.prompt)}
+                disabled={isStreaming}
+                className={cn(
+                  'rounded-full border px-3 py-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                  index === 0
+                    ? 'border-transparent bg-action text-action-foreground hover:bg-action-hover'
+                    : 'border-border bg-surface text-muted-foreground hover:bg-accent hover:text-foreground',
+                )}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-end gap-1 rounded-full border border-border bg-surface-secondary p-1.5 transition-colors focus-within:border-foreground/20">
           <Button
             type="button"
-            variant="outline"
-            size="md"
+            variant="ghost"
+            size="icon"
             onClick={() => fileInputRef.current?.click()}
             aria-label="Attach files"
+            className="rounded-full"
           >
             <Paperclip className="size-4" />
           </Button>
           <Textarea
+            ref={textareaRef}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
@@ -392,21 +432,28 @@ function ChatPanelImpl({
             }}
             placeholder="Message the assistant… (Shift+Enter for a new line)"
             maxLength={20_000}
-            className="max-h-40 min-h-10 resize-none outline-none"
             rows={1}
+            className="min-h-6 max-h-40 flex-1 resize-none border-0 bg-transparent px-1 py-2 shadow-none focus-visible:outline-none focus-visible:ring-0"
           />
           {isStreaming ? (
-            <Button onClick={stop} variant="outline" size="md" aria-label="Stop generating">
+            <Button
+              onClick={stop}
+              variant="outline"
+              size="icon"
+              aria-label="Stop generating"
+              className="rounded-full"
+            >
               <Square className="size-4" />
             </Button>
           ) : (
             <Button
               onClick={submit}
               disabled={!draft.trim() || isUploading}
-              size="md"
+              size="icon"
               aria-label="Send message"
+              className="rounded-full"
             >
-              <SendHorizontal className="size-4" />
+              <Send className="size-4" />
             </Button>
           )}
         </div>

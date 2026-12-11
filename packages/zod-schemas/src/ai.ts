@@ -110,6 +110,9 @@ export const conversationSchema = z
     id: idSchema,
     projectId: idSchema,
     userId: idSchema,
+    taskId: idSchema.nullable().openapi({
+      description: 'Task this chat was opened from; null for project-level chats.',
+    }),
     title: z
       .string()
       .min(1)
@@ -127,6 +130,8 @@ export const createConversationSchema = z.object({
     .max(255)
     .default('New conversation')
     .openapi({ example: 'Scope the AI module' }),
+  /** Set when the chat is opened from a task, so its artifacts inherit that task. */
+  taskId: idSchema.optional(),
 });
 
 /** Renaming is the only conversation update; project ownership comes from the row. */

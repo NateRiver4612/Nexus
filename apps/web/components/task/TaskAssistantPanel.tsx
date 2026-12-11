@@ -1,87 +1,51 @@
 'use client';
 
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  Check,
-  ChevronDown,
-  Columns2,
-  MessageSquare,
-  Newspaper,
-  Plus,
-  Square,
-  type LucideIcon,
-} from 'lucide-react';
+import type { ConversationType } from '@nexus/types';
+import { Newspaper, Plus } from 'lucide-react';
 
 import { ArtifactListPanel, ArtifactPanel } from '@/components/ArtifactPanel';
 import { ChatPanel } from '@/components/ChatPanel';
+import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { ResizableGroup, ResizablePanel, ResizableSeparator } from '@/components/ui/resizable';
-import { useCreateConversation, useGetConversations } from '@/hooks/useAi';
 import { useArtifactPanel } from '@/hooks/useArtifactPanel';
+import { useArtifactViewMode } from '@/hooks/useArtifactViewMode';
 import { useGetArtifacts } from '@/hooks/useArtifacts';
-import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { cn } from '@/lib/utils';
+import { useTaskConversations } from '@/hooks/useTaskConversations';
 import { toArtifactRefs } from '@/lib/artifact';
 
-type ArtifactViewMode = 'split' | 'replace';
-
-const VIEW_MODE_KEY = 'task-artifact-view';
-
-const VIEW_MODES: { value: ArtifactViewMode; label: string; icon: LucideIcon }[] = [
-  { value: 'split', label: 'Split view', icon: Columns2 },
-  { value: 'replace', label: 'Replace view', icon: Square },
-];
+import { TaskArtifactViewToggle } from './TaskArtifactViewToggle';
+import { TaskConversationSwitcher } from './TaskConversationSwitcher';
 
 type TaskAssistantPanelProps = {
   projectId: string;
+  /** Task the chat is opened from; its artifacts inherit this task and milestone. */
+  taskId: string;
   /** Rendered at the end of the conversation header (e.g. the workbench tabs). */
   headerEnd?: ReactNode;
 };
 
-/** Project-scoped AI chat embedded in the task workbench. */
-const TaskAssistantPanel = ({ projectId, headerEnd }: TaskAssistantPanelProps) => {
-  const { data: conversations = [], isLoading } = useGetConversations({ variables: projectId });
-  const createConversation = useCreateConversation(projectId);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+/** Task-scoped AI chat embedded in the task workbench. */
+const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanelProps) => {
+  const {
+    conversations,
+    isLoading,
+    activeId,
+    activeTitle,
+    isCreating,
+    isDeleting,
+    createChat,
+    selectChat,
+    renameChat,
+    deleteChat,
+    downloadChat,
+  } = useTaskConversations({ projectId, taskId });
 
-  // Conversations belong to a project, so a different project starts a fresh selection.
-  useEffect(() => {
-    setSelectedId(null);
-  }, [projectId]);
+  const { is2xl, viewMode, chooseMode, effectiveMode } = useArtifactViewMode();
 
-  const activeId =
-    (conversations.some((conversation) => conversation.id === selectedId) ? selectedId : null) ??
-    conversations[0]?.id ??
-    null;
-  const activeTitle = conversations.find((conversation) => conversation.id === activeId)?.title;
-
-  // Split needs room for both panes; below the 2xl breakpoint the artifact always replaces
-  // the chat, with no toggle to switch.
-  const is2xl = useMediaQuery('(min-width: 1536px)');
-  const [viewMode, setViewMode] = useState<ArtifactViewMode>('split');
-
-  // Read the saved preference after mount so SSR and the first client render agree.
-  useEffect(() => {
-    const stored = window.localStorage.getItem(VIEW_MODE_KEY);
-    if (stored === 'split' || stored === 'replace') setViewMode(stored);
-  }, []);
-
-  const chooseMode = (mode: ArtifactViewMode) => {
-    setViewMode(mode);
-    try {
-      window.localStorage.setItem(VIEW_MODE_KEY, mode);
-    } catch {
-      // Storage unavailable — the choice still holds for this session.
-    }
-  };
-
-  const effectiveMode: ArtifactViewMode = is2xl ? viewMode : 'replace';
+  const [deleteTarget, setDeleteTarget] = useState<ConversationType | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const {
     artifact,
@@ -111,22 +75,23 @@ const TaskAssistantPanel = ({ projectId, headerEnd }: TaskAssistantPanelProps) =
     resetArtifact();
   }, [activeId, resetArtifact]);
 
-  const startNewChat = () => {
-    createConversation.mutate(
-      { title: 'New conversation' },
-      { onSuccess: (conversation) => setSelectedId(conversation.id) },
-    );
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+
+    setDeleteError(null);
+
+    try {
+      await deleteChat(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Could not delete chat.');
+    }
   };
 
   const emptyState = (
     <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
       <p className="text-sm text-muted-foreground">Ask the assistant about this task or project.</p>
-      <Button
-        type="button"
-        size="sm"
-        onClick={startNewChat}
-        isLoading={createConversation.isPending}
-      >
+      <Button type="button" size="sm" onClick={createChat} isLoading={isCreating}>
         <Plus className="size-3.5" aria-hidden="true" />
         Start a chat
       </Button>
@@ -155,78 +120,31 @@ const TaskAssistantPanel = ({ projectId, headerEnd }: TaskAssistantPanelProps) =
     <ArtifactListPanel artifacts={artifacts} onOpen={openArtifact} onClose={closePanel} />
   );
 
-  const viewToggle = is2xl ? (
-    <div
-      role="group"
-      aria-label="Artifact panel layout"
-      className="flex shrink-0 items-center gap-0.5 rounded-pill border border-border bg-surface-secondary p-1"
-    >
-      {VIEW_MODES.map(({ value, label, icon: Icon }) => {
-        const active = viewMode === value;
-
-        return (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={active}
-            aria-label={label}
-            title={label}
-            onClick={() => chooseMode(value)}
-            className={cn(
-              'inline-flex items-center justify-center rounded-pill p-1.5 transition-colors',
-              active
-                ? 'bg-action text-action-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Icon className="size-3.5" aria-hidden="true" />
-          </button>
-        );
-      })}
-    </div>
-  ) : null;
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="flex min-w-0 items-center gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="min-w-0 max-w-64 justify-start">
-                <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {isLoading ? 'Loading…' : (activeTitle ?? 'No chats yet')}
-                </span>
-                <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="max-w-64">
-              {conversations.length > 0 ? (
-                conversations.map((conversation) => (
-                  <DropdownMenuItem
-                    key={conversation.id}
-                    onSelect={() => setSelectedId(conversation.id)}
-                    className="cursor-pointer"
-                  >
-                    <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
-                    {conversation.id === activeId && (
-                      <Check className="size-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                  </DropdownMenuItem>
-                ))
-              ) : (
-                <DropdownMenuItem disabled>No conversations yet</DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <TaskConversationSwitcher
+            conversations={conversations}
+            activeId={activeId}
+            activeTitle={activeTitle}
+            isLoading={isLoading}
+            onSelect={selectChat}
+            onRename={renameChat}
+            onDelete={(conversation) => {
+              setDeleteError(null);
+              setDeleteTarget(conversation);
+            }}
+            onDownload={downloadChat}
+          />
 
           <Button
             type="button"
             variant="outline"
             size="sm"
             className="shrink-0"
-            onClick={startNewChat}
-            isLoading={createConversation.isPending}
+            onClick={createChat}
+            isLoading={isCreating}
           >
             <Plus className="size-3.5" aria-hidden="true" />
             New chat
@@ -234,7 +152,7 @@ const TaskAssistantPanel = ({ projectId, headerEnd }: TaskAssistantPanelProps) =
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {viewToggle}
+          <TaskArtifactViewToggle visible={is2xl} value={viewMode} onChange={chooseMode} />
           <Button
             type="button"
             variant="ghost"
@@ -291,6 +209,15 @@ const TaskAssistantPanel = ({ projectId, headerEnd }: TaskAssistantPanelProps) =
           <div className="absolute inset-0 z-10 bg-card">{artifactsView}</div>
         )}
       </div>
+
+      <DeleteConfirmDialog
+        open={deleteTarget !== null}
+        close={() => setDeleteTarget(null)}
+        confirmDelete={confirmDelete}
+        error={deleteError}
+        isDeleting={isDeleting}
+        content="Are you sure you want to delete this chat?"
+      />
     </div>
   );
 };
