@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useIsRestoring, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Circle, CircleCheck, Sparkles } from 'lucide-react';
+import { ArrowRight, Circle, CircleCheck } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type { OnboardingStateType } from '@nexus/types';
@@ -297,6 +297,7 @@ export function Onboarding() {
       sourcesReady={sourcesReady}
       deliverableRunId={onboarding?.deliverableRunId}
       outdated={deliverablesStale}
+      saved={onboarding?.stepData?.step4}
       defaults={mergedData.step4}
       onSave={async (data) => {
         await saveStep({ step: 4, data });
@@ -310,10 +311,6 @@ export function Onboarding() {
     <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-6">
       <header className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-pill bg-accent-soft px-3 py-1 text-[11px] font-semibold text-accent-foreground">
-            <Sparkles className="size-3.5" aria-hidden="true" />
-            Connected Single-Screen Workflow
-          </span>
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Configure your project in one continuous flow
           </h1>

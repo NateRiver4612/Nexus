@@ -46,6 +46,8 @@ type Step4Props = {
   deliverableRunId?: string | null;
   /** Project details changed after these deliverables were generated. */
   outdated?: boolean;
+  /** Last selection persisted on the server — not the merged client draft. */
+  saved?: Partial<OnboardingStep4InputType>;
   defaults?: Partial<OnboardingStep4InputType>;
   onSave: (data: OnboardingStep4InputType) => Promise<unknown>;
   onDraftChange?: (data: Partial<OnboardingStep4InputType>) => void;
@@ -94,6 +96,7 @@ export function Step4({
   sourcesReady,
   deliverableRunId,
   outdated,
+  saved,
   defaults,
   onSave,
   onDraftChange,
@@ -128,10 +131,6 @@ export function Step4({
       })),
     },
   });
-
-  const {
-    formState: { isDirty },
-  } = form;
 
   // Let a new input set trigger a fresh auto-run.
   useEffect(() => {
@@ -225,7 +224,13 @@ export function Step4({
         return false;
       }
 
-      if (!isDirty) {
+      // `defaults` includes the client draft, so a selection restored from
+      // localStorage can look unchanged while the server has no step 4 yet.
+      // Compare against the server-persisted selection instead of the dirty flag.
+      const savedIds = new Set((saved?.deliverables ?? []).map((item) => item.id));
+      const unchanged =
+        selected.length === savedIds.size && selected.every((item) => savedIds.has(item.id));
+      if (unchanged) {
         return true;
       }
 

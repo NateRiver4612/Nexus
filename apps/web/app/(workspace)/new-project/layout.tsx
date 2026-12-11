@@ -9,7 +9,7 @@ const NewProjectLayout = ({ children }: { children: ReactNode }) => {
   const isPreview = pathname === '/new-project/preview';
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 2xl:gap-6">
+    <div className="flex h-full min-h-0 flex-col gap-4">
       <nav aria-label="Breadcrumb" className="flex shrink-0 items-center gap-2 text-sm">
         <Link
           href="/projects"
