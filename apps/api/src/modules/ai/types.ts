@@ -26,6 +26,9 @@ export type ToolContext = {
   projectId: string;
   conversationId: string;
   userId: string;
+  /** Task/milestone this chat belongs to; null for project-level chats. */
+  taskId: string | null;
+  milestoneId: string | null;
   /**
    * URLs `read_url` may open this turn: every URL the user wrote in the loaded history, plus
    * every URL `web_search` returned. Mutable so tools can add to it mid-turn.

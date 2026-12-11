@@ -1,9 +1,9 @@
 import { createRoute, defineOpenAPIRoute } from '@hono/zod-openapi';
 
 import {
+  artifactIdParamsSchema,
   artifactSchema,
   errorResponseSchema,
-  idParamsSchema,
   updateArtifactSchema,
 } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
@@ -16,11 +16,11 @@ import { ArtifactService } from '../service';
 export const updateArtifactRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'patch',
-    path: '/{id}',
+    path: '/{artifactId}',
     security: bearerSecurity,
     middleware: [requireArtifactAccess],
     request: {
-      params: idParamsSchema,
+      params: artifactIdParamsSchema,
       body: {
         content: {
           'application/json': { schema: updateArtifactSchema.openapi('UpdateArtifact') },

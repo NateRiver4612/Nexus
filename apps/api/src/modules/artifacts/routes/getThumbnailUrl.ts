@@ -2,8 +2,8 @@ import { createRoute, defineOpenAPIRoute } from '@hono/zod-openapi';
 
 import {
   artifactContentQuerySchema,
+  artifactIdParamsSchema,
   errorResponseSchema,
-  idParamsSchema,
   thumbnailUrlSchema,
 } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
@@ -16,11 +16,11 @@ import { ArtifactService } from '../service';
 export const getArtifactThumbnailUrlRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/{id}/thumbnail-url',
+    path: '/{artifactId}/thumbnail-url',
     security: bearerSecurity,
     middleware: [requireArtifactAccess],
     request: {
-      params: idParamsSchema,
+      params: artifactIdParamsSchema,
       query: artifactContentQuerySchema,
     },
     responses: {

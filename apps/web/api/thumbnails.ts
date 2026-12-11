@@ -31,8 +31,8 @@ export async function getThumbnailUrl(source: ThumbnailSource): Promise<Thumbnai
 
     case 'artifact':
       return (await handleResponse(
-        await apiClient.api.v1.artifacts[':id']['thumbnail-url'].$get({
-          param: { id: source.artifactId },
+        await apiClient.api.v1.artifacts[':artifactId']['thumbnail-url'].$get({
+          param: { artifactId: source.artifactId },
           query: source.version !== undefined ? { version: source.version } : {},
         }),
       )) as ThumbnailUrlType;

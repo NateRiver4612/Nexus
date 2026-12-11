@@ -3,8 +3,8 @@ import { createRoute, defineOpenAPIRoute } from '@hono/zod-openapi';
 import {
   artifactContentQuerySchema,
   artifactDownloadUrlSchema,
+  artifactIdParamsSchema,
   errorResponseSchema,
-  idParamsSchema,
 } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
 
@@ -16,11 +16,11 @@ import { ArtifactService } from '../service';
 export const getArtifactDownloadUrlRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/{id}/download-url',
+    path: '/{artifactId}/download-url',
     security: bearerSecurity,
     middleware: [requireArtifactAccess],
     request: {
-      params: idParamsSchema,
+      params: artifactIdParamsSchema,
       query: artifactContentQuerySchema,
     },
     responses: {

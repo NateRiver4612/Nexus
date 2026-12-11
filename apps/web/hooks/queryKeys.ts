@@ -32,10 +32,16 @@ export const taskKeys = {
 
 export const artifactKeys = {
   all: ['artifacts'] as const,
-  list: (projectId: string, conversationId?: string) =>
-    ['artifacts', 'list', projectId, conversationId ?? null] as const,
+  list: (projectId?: string, conversationId?: string) =>
+    ['artifacts', 'list', projectId ?? null, conversationId ?? null] as const,
   detail: (id: string) => ['artifacts', id] as const,
   content: (id: string, version?: number) => ['artifacts', 'content', id, version] as const,
+  refinement: (id: string) => ['artifacts', 'refinement', id] as const,
+};
+
+export const artifactFolderKeys = {
+  all: ['artifact-folders'] as const,
+  list: (projectId: string) => ['artifact-folders', 'list', projectId] as const,
 };
 
 export const deliverableKeys = {

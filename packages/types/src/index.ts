@@ -8,11 +8,18 @@ import {
   aiSuggestionSchema,
   artifactContentSchema,
   artifactDownloadUrlSchema,
+  artifactFolderListQuerySchema,
+  artifactFolderListSchema,
+  artifactFolderSchema,
+  artifactIdParamsSchema,
   artifactListItemSchema,
   artifactListSchema,
+  artifactRefinementSchema,
   artifactSchema,
   artifactSourceSchema,
   artifactVersionSchema,
+  artifactWriteResultSchema,
+  createArtifactFolderSchema,
   createArtifactSchema,
   createAiSuggestionSchema,
   createConversationSchema,
@@ -28,6 +35,7 @@ import {
   createUploadUrlSchema,
   errorResponseSchema,
   errorSchema,
+  folderIdParamsSchema,
   idParamsSchema,
   idSchema,
   knowledgeItemListSchema,
@@ -71,6 +79,10 @@ import {
   searchResultSchema,
   searchResultsSchema,
   updateArtifactSchema,
+  updateArtifactFolderSchema,
+  saveArtifactVersionSchema,
+  applyArtifactRefinementSchema,
+  refineArtifactSchema,
   updateAiSuggestionSchema,
   updateConversationSchema,
   updateKnowledgeItemSchema,
@@ -264,8 +276,20 @@ export type ArtifactListType = z.infer<typeof artifactListSchema>;
 export type ArtifactVersionType = z.infer<typeof artifactVersionSchema>;
 export type ArtifactContentType = z.infer<typeof artifactContentSchema>;
 export type ArtifactDownloadUrlType = z.infer<typeof artifactDownloadUrlSchema>;
+export type ArtifactIdParamsType = z.infer<typeof artifactIdParamsSchema>;
+export type FolderIdParamsType = z.infer<typeof folderIdParamsSchema>;
 export type CreateArtifactInputType = z.infer<typeof createArtifactSchema>;
 export type UpdateArtifactInputType = z.infer<typeof updateArtifactSchema>;
+export type ArtifactFolderType = z.infer<typeof artifactFolderSchema>;
+export type ArtifactFolderListType = z.infer<typeof artifactFolderListSchema>;
+export type ArtifactFolderListQueryType = z.infer<typeof artifactFolderListQuerySchema>;
+export type CreateArtifactFolderInputType = z.infer<typeof createArtifactFolderSchema>;
+export type UpdateArtifactFolderInputType = z.infer<typeof updateArtifactFolderSchema>;
+export type SaveArtifactVersionInputType = z.infer<typeof saveArtifactVersionSchema>;
+export type ArtifactWriteResultType = z.infer<typeof artifactWriteResultSchema>;
+export type RefineArtifactInputType = z.infer<typeof refineArtifactSchema>;
+export type ApplyArtifactRefinementInputType = z.infer<typeof applyArtifactRefinementSchema>;
+export type ArtifactRefinementType = z.infer<typeof artifactRefinementSchema>;
 
 export type KnowledgeItemType = z.infer<typeof knowledgeItemSchema>;
 export type KnowledgeItemListType = z.infer<typeof knowledgeItemListSchema>;

@@ -4,31 +4,27 @@ import {
   artifactListQuerySchema,
   artifactListSchema,
   errorResponseSchema,
-  projectIdParamsSchema,
 } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
 
 import { getUser } from '../../../auth-middleware';
-import { ensure, NotFoundError } from '../../../errors';
 import { bearerSecurity } from '../../../openapi';
 import { ConversationService } from '../../ai/conversations/service';
-import { requireProjectAccess } from '../../projects/middlewares';
+import { assertProjectAccess } from '../../projects/service';
 import { ArtifactService } from '../service';
 
 export const getArtifactsRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/{projectId}',
+    path: '/',
     security: bearerSecurity,
-    middleware: [requireProjectAccess],
     request: {
-      params: projectIdParamsSchema,
       query: artifactListQuerySchema,
     },
     responses: {
       200: {
         content: { 'application/json': { schema: artifactListSchema } },
-        description: 'List artifacts for a project',
+        description: 'Artifacts for a project, a conversation, or the whole workspace',
       },
       401: {
         content: { 'application/json': { schema: errorResponseSchema } },
@@ -36,26 +32,40 @@ export const getArtifactsRoute = defineOpenAPIRoute({
       },
       404: {
         content: { 'application/json': { schema: errorResponseSchema } },
-        description: 'Artifact not found',
+        description: 'Project or conversation not found',
       },
     },
   }),
   handler: async (c) => {
-    const { projectId } = c.req.valid('param');
-    const { conversationId } = c.req.valid('query');
+    const { projectId, conversationId, folderId, milestoneId } = c.req.valid('query');
     const user = getUser(c);
     const db = getDb();
 
+    // A conversation owns its project, so the project filter comes from the conversation.
     if (conversationId) {
-      // The conversation filter is owner-only; project-wide listing stays membership-based.
       const conversation = await ConversationService(db).get({
         id: conversationId,
         userId: user.id,
       });
-      ensure(conversation.projectId === projectId, NotFoundError('Conversation not found.'));
+      await assertProjectAccess(db, user.id, conversation.projectId);
+
+      const artifacts = await ArtifactService(db).list({
+        projectId: conversation.projectId,
+        conversationId,
+      });
+      return c.json(artifacts, 200);
     }
 
-    const artifacts = await ArtifactService(db).list({ projectId, conversationId });
+    // An explicit project filter must be a project the user can access; otherwise the list is
+    // workspace-wide (membership-scoped inside the query).
+    if (projectId) await assertProjectAccess(db, user.id, projectId);
+
+    const artifacts = await ArtifactService(db).listWorkspace({
+      userId: user.id,
+      projectId,
+      folderId,
+      milestoneId,
+    });
     return c.json(artifacts, 200);
   },
 });

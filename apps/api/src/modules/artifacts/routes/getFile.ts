@@ -2,8 +2,8 @@ import { createRoute, defineOpenAPIRoute, z } from '@hono/zod-openapi';
 
 import {
   artifactContentQuerySchema,
+  artifactIdParamsSchema,
   errorResponseSchema,
-  idParamsSchema,
 } from '@nexus/zod-schemas';
 import { getDb } from '@nexus/db';
 
@@ -17,11 +17,11 @@ const binarySchema = z.string().openapi({ type: 'string', format: 'binary' });
 export const getArtifactFileRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/{id}/file',
+    path: '/{artifactId}/file',
     security: bearerSecurity,
     middleware: [requireArtifactAccess],
     request: {
-      params: idParamsSchema,
+      params: artifactIdParamsSchema,
       query: artifactContentQuerySchema,
     },
     responses: {
