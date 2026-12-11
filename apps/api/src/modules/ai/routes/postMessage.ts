@@ -51,6 +51,7 @@ import { AttachmentService } from '../attachments/service';
 import { ArtifactService } from '../../artifacts/service';
 import { DeliverableService } from '../../deliverables/service';
 import { attachmentsOf } from '../chat/attachmentContext';
+import { KnowledgeService } from '../../knowledge/service';
 
 const HISTORY_LIMIT = 20;
 
@@ -183,11 +184,25 @@ export const postMessageRoute = defineOpenAPIRoute({
           attachment,
           projectId: conversation.projectId,
           conversationId,
+    // Each sent file also becomes a project knowledge source, sharing the attachment's S3
+    // object (deduped at upload confirm). Done after the artifact context is built so the new
+    // sources don't pollute this turn's prompt. Best-effort: a failed save must not break the reply.
+    if (attachmentRows.length > 0) {
+      try {
+        await KnowledgeService(db).createSourcesFromAttachments({
+          projectId: conversation.projectId,
           userId: user.id,
+          attachments: attachmentRows.map((attachment) => ({
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: attachment.size,
+            storageKey: attachment.storageKey,
+            extractedText: attachment.extractedText,
+          })),
         });
       } catch (error) {
         console.warn(
-          `[postMessage] could not save attachment ${attachment.id} as an artifact`,
+          `[postMessage] could not add ${attachmentRows.length} attachment(s) to knowledge`,
           error,
         );
       }
