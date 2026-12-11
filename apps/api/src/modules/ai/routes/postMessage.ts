@@ -51,6 +51,7 @@ import { AttachmentService } from '../attachments/service';
 import { ArtifactService } from '../../artifacts/service';
 import { DeliverableService } from '../../deliverables/service';
 import { attachmentsOf } from '../chat/attachmentContext';
+import { TaskService } from '../../tasks/service';
 
 const HISTORY_LIMIT = 20;
 
@@ -133,6 +134,13 @@ export const postMessageRoute = defineOpenAPIRoute({
       id: conversationId,
       userId: user.id,
     });
+
+    // Files produced in a task chat inherit that task and its current milestone.
+    const taskScope = conversation.taskId
+      ? await TaskService(db).getArtifactScope(conversation.taskId)
+      : undefined;
+    const taskId = conversation.taskId;
+    const milestoneId = taskScope?.milestoneId ?? null;
 
     // A targeted deliverable must be one the project has selected; otherwise it's a bad request.
     const targetDeliverable = deliverableId
