@@ -5,6 +5,7 @@ export type AIProviderErrorKind =
   | 'rate_limited' // slow down and retry
   | 'bad_request' // our request was invalid, retrying cannot help
   | 'unavailable' // network failure, timeout, 5xx, worth retrying
+  | 'truncated' // the reply hit its completion-token limit before finishing
   | 'unknown';
 
 export class AIProviderError extends Error {

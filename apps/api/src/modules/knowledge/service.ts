@@ -1,6 +1,7 @@
 import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
+import { referencedStorageKeys } from '../../storage-references';
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { env } from '../../env';
@@ -8,7 +9,7 @@ import { getOpenAIProvider } from '../ai/providers';
 import { chunkText } from './chunk';
 import { extractSourceText } from './extract';
 import { extractFromYoutube } from './youtube';
-import { KnowledgeRepository } from './repository';
+import { KnowledgeRepository, type SourceRow } from './repository';
 import type { Db } from '@nexus/db';
 import type {
   CreateKnowledgeSourceItemType,
@@ -31,8 +32,40 @@ type CreateSourceInput = {
   inputs: CreateKnowledgeSourceItemType[];
 };
 
+/** A ready chat attachment being registered as a project knowledge source. */
+type AttachmentSourceInput = {
+  name: string;
+  mimeType: string;
+  size: number;
+  storageKey: string;
+  extractedText: string | null;
+};
+
 export function KnowledgeService(db: Db) {
   const repository = KnowledgeRepository(db);
+
+  /** Enqueues freshly inserted sources and returns their API views. */
+  async function enqueueForIngestion(rows: SourceRow[]): Promise<KnowledgeSourceType[]> {
+    const created: KnowledgeSourceType[] = [];
+
+    for (const row of rows) {
+      await enqueueKnowledge({
+        name: KNOWLEDGE_QUEUE_PROCESS,
+        jobId: `ingest-${row.id}`,
+        data: {
+          sourceId: row.id,
+        },
+        options: {
+          attempts: 3,
+          // Space the attempts out so transient extraction/embedding failures can clear.
+          backoff: { type: 'exponential', delay: 2000 },
+        },
+      });
+      created.push(toSourceView(row));
+    }
+
+    return created;
+  }
 
   async function createSources(input: CreateSourceInput): Promise<KnowledgeSourceType[]> {
     const created: KnowledgeSourceType[] = [];
@@ -47,21 +80,42 @@ export function KnowledgeService(db: Db) {
       const sourceRow = await mapInputToRow(item, input.projectId, input.userId);
       const rows = await repository.insertSource(sourceRow);
 
-      for (const row of rows) {
-        await enqueueKnowledge({
-          name: KNOWLEDGE_QUEUE_PROCESS,
-          jobId: `ingest-${row.id}`,
-          data: {
-            sourceId: row.id,
-          },
-          options: {
-            attempts: 3,
-            // Space the attempts out so transient extraction/embedding failures can clear.
-            backoff: { type: 'exponential', delay: 2000 },
-          },
-        });
-        created.push(toSourceView(row));
-      }
+      created.push(...(await enqueueForIngestion(rows)));
+    }
+
+    return created;
+  }
+
+  /**
+   * Registers chat uploads as project knowledge. The attachment's S3 object is shared, not
+   * copied, and its extracted text is seeded so ingestion doesn't read (or re-transcribe) the
+   * file a second time. The chat attachment itself stays conversation-scoped.
+   */
+  async function createSourcesFromAttachments({
+    projectId,
+    userId,
+    attachments,
+  }: {
+    projectId: string;
+    userId: string;
+    attachments: AttachmentSourceInput[];
+  }): Promise<KnowledgeSourceType[]> {
+    const created: KnowledgeSourceType[] = [];
+
+    for (const attachment of attachments) {
+      const rows = await repository.insertSource({
+        projectId,
+        sourceType: attachment.mimeType.startsWith('audio/') ? 'audio' : 'file',
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.size,
+        storageKey: attachment.storageKey,
+        content: attachment.extractedText,
+        status: 'pending',
+        createdBy: userId,
+      });
+
+      created.push(...(await enqueueForIngestion(rows)));
     }
 
     return created;
@@ -78,13 +132,18 @@ export function KnowledgeService(db: Db) {
 
     const storageKey = deleted.storageKey;
     if (storageKey) {
-      await enqueueKnowledge({
-        name: KNOWLEDGE_QUEUE_REMOVE,
-        jobId: `ingest-${sourceId}-cleanup`,
-        data: {
-          storageKey,
-        },
-      });
+      // The bytes can be shared with a chat attachment or another source, so remove the object
+      // only once nothing else still points at it.
+      const referenced = await referencedStorageKeys({ db, keys: [storageKey] });
+      if (!referenced.has(storageKey)) {
+        await enqueueKnowledge({
+          name: KNOWLEDGE_QUEUE_REMOVE,
+          jobId: `ingest-${sourceId}-cleanup`,
+          data: {
+            storageKey,
+          },
+        });
+      }
     }
 
     return toSourceView(deleted);
@@ -96,18 +155,25 @@ export function KnowledgeService(db: Db) {
   ): Promise<KnowledgeSourceType[]> {
     const deleted = await repository.deleteSources({ projectId, sourceIds });
 
-    // Queue storage cleanup per deleted row — the DB delete already cascaded
-    // chunks, but file sources still have an object in storage to remove.
+    // File sources still have an object in storage, but its bytes may be shared (content-addressed
+    // uploads, or another source in this batch). Remove each object only once nothing references it.
+    const storageKeys = deleted
+      .map((row) => row.storageKey)
+      .filter((key): key is string => key !== null);
+    const referenced = await referencedStorageKeys({ db, keys: storageKeys });
+    const queued = new Set<string>();
+
     for (const row of deleted) {
-      if (row.storageKey) {
-        await enqueueKnowledge({
-          name: KNOWLEDGE_QUEUE_REMOVE,
-          jobId: `ingest-${row.id}-cleanup`,
-          data: {
-            storageKey: row.storageKey,
-          },
-        });
-      }
+      if (!row.storageKey || referenced.has(row.storageKey) || queued.has(row.storageKey)) continue;
+
+      queued.add(row.storageKey);
+      await enqueueKnowledge({
+        name: KNOWLEDGE_QUEUE_REMOVE,
+        jobId: `ingest-${row.id}-cleanup`,
+        data: {
+          storageKey: row.storageKey,
+        },
+      });
     }
 
     return deleted.map(toSourceView);
@@ -252,7 +318,14 @@ export function KnowledgeService(db: Db) {
       const youtube =
         source.sourceType === 'youtube' ? await extractFromYoutube(source.sourceRef) : null;
 
-      const rawText = youtube ? youtube.content : await extractSourceText(source);
+      // A chat upload already extracted its text before becoming a source, so reuse it instead
+      // of reading (and, for audio, transcribing) the bytes a second time.
+      const seededText =
+        (source.sourceType === 'file' || source.sourceType === 'audio') && source.content?.trim()
+          ? source.content
+          : null;
+
+      const rawText = seededText ?? (youtube ? youtube.content : await extractSourceText(source));
       const updatedName = youtube && youtube.title !== 'Untitled' ? youtube.title : undefined;
 
       const text = sanitizeExtractedText(rawText);
@@ -315,6 +388,7 @@ export function KnowledgeService(db: Db) {
 
   return {
     createSources,
+    createSourcesFromAttachments,
     listSources,
     getUploadUrl,
     getDownloadUrl,

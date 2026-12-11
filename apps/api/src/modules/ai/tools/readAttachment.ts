@@ -9,7 +9,7 @@ export const readAttachmentTool = defineTool({
   name: 'read_attachment',
   label: 'Reading attachment…',
   description:
-    'Read the extracted text of a file the user attached to a message earlier in this conversation. Use it when the user asks about an attached file and its text is not already in the conversation. Pass the exact filename of the attachment. Very long files are truncated; if the answer might be past what you can see, say so.',
+    'Read the extracted text of a file the user attached in this conversation, current or earlier. Use it when the user asks to read an attached file — including "this file" or "the new one" — and its text is not already inline. Pass the exact filename of the attachment. Very long files are truncated; if the answer might be past what you can see, say so.',
   maxResultChars: MAX_SLICE_CHARS + 2_000,
   parameters: z.object({
     name: z.string().min(1).max(255).describe('Exact filename of the attached file.'),

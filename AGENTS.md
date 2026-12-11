@@ -23,6 +23,8 @@ Bun + Turborepo, TypeScript. Hono API (`apps/api`, typed end-to-end via `AppType
 
 - Work incrementally: one logical step, verify, then stop. No end-to-end passes unless explicitly asked.
 - Understand before implementing: read the relevant code, surface assumptions before writing any.
+- Fix without collateral damage: before removing or weakening an existing guard, flag, check, or shortcut, establish why it exists (git blame, callers, comments, docs) and what depends on it. Prefer a fix that preserves that intent over deleting it.
+- Verify both sides: confirm the reported case is fixed **and** the behavior the original code protected still holds (extra requests, status transitions, cache/invalidation, idempotency, call sites).
 - Ask before deciding when multiple reasonable approaches exist, or the change touches schema, public API, auth, deps, or architecture.
 - Report what changed and what was verified, then stop — don't auto-continue to the next phase.
 - Minimize assumptions: never silently invent fields, endpoints, behavior, or naming.

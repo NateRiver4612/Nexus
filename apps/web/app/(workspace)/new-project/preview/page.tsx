@@ -478,7 +478,7 @@ export default function Page() {
         </div>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface px-4 py-2 2xl:px-5 2xl:py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface px-4 py-1 2xl:px-5">
         <Button
           variant="ghost"
           size="sm"
@@ -513,7 +513,7 @@ export default function Page() {
 
         <Button
           size="sm"
-          className="2xl:h-10 2xl:px-5 2xl:text-sm"
+          className="text-sm py-2"
           onClick={handleCompleteOnboarding}
           disabled={!canCreate}
         >

@@ -17,7 +17,9 @@ import {
   getObjectSize,
   presignGetUrl,
   presignPutUrl,
+  putObject,
 } from '../../../storage';
+import { referencedStorageKeys } from '../../../storage-references';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../../documents/preview';
 import {
   deleteThumbnail,
@@ -34,7 +36,37 @@ import {
 } from '../../knowledge/extract';
 import { sanitizeExtractedText } from '../../knowledge/helpers';
 import { ConversationService } from '../conversations/service';
+import { contentHash, contentStorageKey } from './contentKey';
 import { AttachmentRepository } from './repository';
+
+/**
+ * Moves an upload to its content-addressed key so identical bytes in the same project share one
+ * object. Returns the key to use and, when the move succeeded, the now-redundant per-upload key.
+ * Best-effort: on any storage error the caller keeps the original key and the file still works.
+ */
+async function relocateToContentKey({
+  projectId,
+  storageKey,
+  mimeType,
+  body,
+}: {
+  projectId: string;
+  storageKey: string;
+  mimeType: string;
+  body: Buffer;
+}): Promise<{ key: string; redundantKey?: string }> {
+  const canonical = contentStorageKey({ projectId, hash: contentHash(body) });
+  if (canonical === storageKey) return { key: storageKey };
+
+  try {
+    // Reuse the existing object when the same bytes were uploaded before in this project.
+    if ((await getObjectSize(canonical)) === null) await putObject(canonical, body, mimeType);
+    return { key: canonical, redundantKey: storageKey };
+  } catch (error) {
+    console.warn(`[attachments] could not dedupe ${storageKey} to ${canonical}`, error);
+    return { key: storageKey };
+  }
+}
 
 function toView(row: ConversationAttachment): AttachmentType {
   return {
@@ -64,7 +96,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }) {
-    await conversations.get({ id: conversationId, userId });
+    const conversation = await conversations.get({ id: conversationId, userId });
 
     const attachment = ensureExists(
       await repository.getById(attachmentId),
@@ -73,7 +105,7 @@ export function AttachmentService(db: Db) {
     ensure(attachment.conversationId === conversationId, NotFoundError('Attachment not found.'));
     ensure(attachment.userId === userId, NotFoundError('Attachment not found.'));
 
-    return attachment;
+    return { attachment, projectId: conversation.projectId };
   }
 
   async function createUploadUrl({
@@ -126,7 +158,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }): Promise<AttachmentType> {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment, projectId } = await requireOwned({ conversationId, attachmentId, userId });
 
     await repository.update(attachmentId, { status: 'processing', errorMessage: null });
 
@@ -141,18 +173,35 @@ export function AttachmentService(db: Db) {
 
       const { body } = await fetchStoredObject(attachment.storageKey);
 
+      // Identical bytes in this project resolve to one object, so the knowledge source created on
+      // send (and any later re-upload) can share this file instead of storing another copy.
+      const { key: storageKey, redundantKey } = await relocateToContentKey({
+        projectId,
+        storageKey: attachment.storageKey,
+        mimeType: attachment.mimeType,
+        body,
+      });
+      if (redundantKey) {
+        // Point the row at the shared object before dropping the per-upload copy.
+        await repository.update(attachmentId, { storageKey });
+        await deleteObject(redundantKey).catch((error) => {
+          // Best-effort: the row already uses the shared object; an orphaned upload costs storage only.
+          console.warn(`[attachments] could not delete redundant object ${redundantKey}`, error);
+        });
+      }
+
       // Images are cheap to render from the bytes we already hold; Office/CSV go to the queue
       // so a LibreOffice conversion never blocks this request.
       if (isThumbnailableMime(attachment.mimeType)) {
         const work = attachment.mimeType.startsWith('image/')
           ? ensureThumbnail({
-              storageKey: attachment.storageKey,
+              storageKey,
               mimeType: attachment.mimeType,
               name: attachment.name,
               body,
             })
           : enqueueThumbnail({
-              storageKey: attachment.storageKey,
+              storageKey,
               mimeType: attachment.mimeType,
               name: attachment.name,
             });
@@ -201,7 +250,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }) {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
 
     // Once attached to a message it's part of the thread; only the conversation delete cascades it.
     ensure(
@@ -210,7 +259,11 @@ export function AttachmentService(db: Db) {
     );
 
     await repository.delete(attachmentId);
-    await discardObject(attachment.storageKey);
+
+    // The upload may share a content-addressed object with another attachment or a knowledge
+    // source; only remove the bytes once nothing else references them.
+    const referenced = await referencedStorageKeys({ db, keys: [attachment.storageKey] });
+    if (!referenced.has(attachment.storageKey)) await discardObject(attachment.storageKey);
   }
 
   async function getDownloadUrl({
@@ -222,7 +275,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }) {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
 
     return presignGetUrl({ key: attachment.storageKey, filename: attachment.name });
   }
@@ -240,7 +293,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }) {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
     const object = await getObject(attachment.storageKey);
 
     return { body: object.body, mimeType: attachment.mimeType, name: attachment.name };
@@ -256,7 +309,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }) {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
     ensure(
       isPdfPreviewMime(attachment.mimeType),
       ValidationError('This attachment cannot be previewed as a PDF.'),
@@ -280,7 +333,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }): Promise<ThumbnailResult> {
-    const attachment = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
     if (!isThumbnailableMime(attachment.mimeType)) {
       return { url: null, status: 'unavailable' };
     }

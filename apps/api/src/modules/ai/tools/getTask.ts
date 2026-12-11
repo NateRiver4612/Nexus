@@ -10,8 +10,10 @@ export const getTaskTool = defineTool({
   name: 'get_task',
   label: 'Reading task…',
   description:
-    'Full detail of one task: description, steps, definition-of-done items with their status, and the user’s notes. Get the id from list_tasks or get_project_overview; never invent one.',
-  parameters: z.object({ taskId: z.uuid().describe('Task id from list_tasks.') }),
+    'Full detail of one task: description, steps, definition-of-done items with their status, and the user’s notes. Get the id from "Task this conversation is about" or list_tasks; never invent one.',
+  parameters: z.object({
+    taskId: z.uuid().describe('Task id from "Task this conversation is about" or list_tasks.'),
+  }),
   async run({ ctx, args }) {
     const tasks = TaskService(ctx.db);
     const task = await tasks.getDetail(args.taskId);

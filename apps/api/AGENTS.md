@@ -21,6 +21,7 @@ Each domain is `src/modules/<domain>/` with a service (`service.ts`), a reposito
   module's repositories, holds the business logic, maps DB rows to the `@nexus/types`
   DTOs, and throws `HttpError` for failures. Routes never touch the repository or `Db` directly.
 - **Route files** — one per endpoint exporting `defineOpenAPIRoute({ route: createRoute({...}), handler })`.
+  - Path params name the route's **own resource id** (`:artifactId`, `:folderId`), never a parent/foreign key. `projectId`, `conversationId`, `milestoneId`, etc. go in the query (GET) or body (POST/PATCH). The path names the resource; the id belongs to that resource's domain.
   - `createRoute` is self-contained: method, path, params/body/query schemas, and responses
     (200/201/400/401/404 with `errorResponseSchema`) are written **inline** — do not extract a `shared.ts`
     unless genuinely reused.

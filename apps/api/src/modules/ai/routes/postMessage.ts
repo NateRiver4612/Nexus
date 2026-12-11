@@ -21,6 +21,7 @@ import { getDeepSeekProvider } from '../providers';
 import { modelForTask } from '../../../lib/client';
 import {
   buildConversationArtifactContext,
+  buildCurrentTaskContext,
   buildDeliverableContext,
   buildProjectGeneralContext,
 } from '../chat/contextBuilder';
@@ -48,12 +49,14 @@ import { toModelMessages } from '../chat/historyContext';
 import { runChatLoop } from '../chat/runChatLoop';
 import { projectChatTools, webSearchEnabled } from '../tools/registry';
 import { AttachmentService } from '../attachments/service';
-import { ArtifactService } from '../../artifacts/service';
 import { DeliverableService } from '../../deliverables/service';
-import { attachmentsOf } from '../chat/attachmentContext';
+import { KnowledgeService } from '../../knowledge/service';
 import { TaskService } from '../../tasks/service';
+import { attachmentsOf, formatAttachedFiles } from '../chat/attachmentContext';
 
 const HISTORY_LIMIT = 20;
+/** DeepSeek's max completion budget. Chat artifacts can be long, so don't rely on the provider default. */
+const PROJECT_CHAT_MAX_TOKENS = 8192;
 
 const mergeTokens = ({ a, b }: { a: Usage; b: Usage }): Usage => ({
   inputTokens: a.inputTokens + b.inputTokens,
@@ -67,6 +70,8 @@ const userFacingError = (kind: AIProviderErrorKind) => {
       return 'The assistant is busy right now. Please try again in a moment.';
     case 'unavailable':
       return 'The assistant is temporarily unavailable. Please try again after a few minutes.';
+    case 'truncated':
+      return 'The reply was cut off before it finished. Please try again, or ask for a shorter version.';
     default:
       return 'Something went wrong on our side. Please try again.';
   }
@@ -169,33 +174,42 @@ export const postMessageRoute = defineOpenAPIRoute({
     });
 
     // Fetch recent history and both context blocks in parallel for the system prompt.
-    const [history, projectCard, artifactContext, deliverableContext] = await Promise.all([
-      // Includes the user message we just saved, oldest first.
-      conversationService.getMessages({ conversationId, userId: user.id, limit: HISTORY_LIMIT }),
-      buildProjectGeneralContext({ db, projectId: conversation.projectId }),
-      buildConversationArtifactContext({
-        db,
-        projectId: conversation.projectId,
-        conversationId,
-      }),
-      buildDeliverableContext({ db, projectId: conversation.projectId }),
-    ]);
-
-    // Each sent file also lands in the project's artifact library, reusing the attachment's
-    // S3 object instead of copying it. Done after the artifact context is built so the new
-    // files don't pollute this turn's prompt. Best-effort: a failed save must not break the reply.
-    const artifactService = ArtifactService(db);
-    for (const attachment of attachmentRows) {
-      try {
-        await artifactService.saveAttachment({
-          attachment,
+    const [history, projectCard, artifactContext, deliverableContext, currentTaskContext] =
+      await Promise.all([
+        // Includes the user message we just saved, oldest first.
+        conversationService.getMessages({ conversationId, userId: user.id, limit: HISTORY_LIMIT }),
+        buildProjectGeneralContext({ db, projectId: conversation.projectId }),
+        buildConversationArtifactContext({
+          db,
           projectId: conversation.projectId,
           conversationId,
+        }),
+        buildDeliverableContext({ db, projectId: conversation.projectId }),
+        // Project-level chats have no task, so the section is simply omitted.
+        taskId
+          ? buildCurrentTaskContext({ db, projectId: conversation.projectId, taskId })
+          : Promise.resolve(''),
+      ]);
+
+    // Each sent file also becomes a project knowledge source, sharing the attachment's S3
+    // object (deduped at upload confirm). Done after the artifact context is built so the new
+    // sources don't pollute this turn's prompt. Best-effort: a failed save must not break the reply.
+    if (attachmentRows.length > 0) {
+      try {
+        await KnowledgeService(db).createSourcesFromAttachments({
+          projectId: conversation.projectId,
           userId: user.id,
+          attachments: attachmentRows.map((attachment) => ({
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: attachment.size,
+            storageKey: attachment.storageKey,
+            extractedText: attachment.extractedText,
+          })),
         });
       } catch (error) {
         console.warn(
-          `[postMessage] could not save attachment ${attachment.id} as an artifact`,
+          `[postMessage] could not add ${attachmentRows.length} attachment(s) to knowledge`,
           error,
         );
       }
@@ -219,6 +233,32 @@ export const postMessageRoute = defineOpenAPIRoute({
       attachmentRows.map((attachment) => [attachment.id, attachment.extractedText ?? '']),
     );
 
+    // Names go into the system prompt; the full text stays in the inline `<attachment>` blocks.
+    // Without this the model only sees the generated artifacts list and can mistake "this file"
+    // for one of those instead of the file the user just attached.
+    const attachedFilesContext = formatAttachedFiles(
+      attachmentRows.map((attachment) => ({
+        name: attachment.name,
+        chars: attachment.extractedText?.length ?? 0,
+      })),
+    );
+
+    const hasCurrentAttachments = attachmentRows.length > 0;
+
+    // On an attachment turn the saved-artifacts list is the competing referent that makes the
+    // model read a generated file instead of the upload, so drop it for this turn. Naming the
+    // attachments in the turn request keeps "this file" bound to them.
+    const turnRequest = [
+      targetDeliverable
+        ? `The user asked to generate deliverable "${targetDeliverable.name}" (id: ${targetDeliverable.id}).`
+        : '',
+      hasCurrentAttachments
+        ? `The user attached ${attachmentRows.map((attachment) => `"${attachment.name}"`).join(', ')} to this message; "this file" refers to that attachment, not a saved artifact.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     // Prompt shape:
     //   [{ role: 'system', content: '<project card + instructions>' },
     //    { role: 'user', content: 'Hi' }, { role: 'assistant', content: '…' }, …]
@@ -230,11 +270,11 @@ export const postMessageRoute = defineOpenAPIRoute({
         role: 'system',
         content: buildProjectChatSystemPrompt({
           projectCard,
-          artifactContext,
+          currentTask: currentTaskContext,
+          artifactContext: hasCurrentAttachments ? '' : artifactContext,
+          attachedFiles: attachedFilesContext,
           deliverableContext,
-          turnRequest: targetDeliverable
-            ? `The user asked to generate deliverable "${targetDeliverable.name}" (id: ${targetDeliverable.id}).`
-            : '',
+          turnRequest,
           today: new Date().toISOString().slice(0, 10),
           webSearchEnabled,
         }),
@@ -263,6 +303,8 @@ export const postMessageRoute = defineOpenAPIRoute({
       content,
       messages,
       conversation,
+      taskId,
+      milestoneId,
       model,
       conversations: conversationService,
       aiService,
@@ -285,6 +327,8 @@ type StreamProjectChatProps = {
     projectId: string;
     title: string;
   };
+  taskId: string | null;
+  milestoneId: string | null;
   model: string;
   run: AiRun;
   conversations: ConversationServiceType;
@@ -297,6 +341,8 @@ async function streamProjectChat({
   content,
   messages,
   conversation,
+  taskId,
+  milestoneId,
   model,
   run,
   conversations,
@@ -360,12 +406,15 @@ async function streamProjectChat({
         for await (const event of runChatLoop({
           model,
           messages,
+          maxTokens: PROJECT_CHAT_MAX_TOKENS,
           signal: controller.signal,
           ctx: {
             db,
             projectId: conversation.projectId,
             conversationId: conversation.id,
             userId,
+            taskId,
+            milestoneId,
             // Seeded with every URL the user wrote in the loaded history. Assistant text is left
             // out on purpose: the model must not be able to authorize its own fetches.
             allowedUrls: new Set(
