@@ -42,7 +42,10 @@ export const artifactSchema = z
   .object({
     id: idSchema,
     projectId: idSchema,
-    conversationId: idSchema,
+    // Null for deliverable artifacts, which are project-scoped and survive chat deletion.
+    conversationId: idSchema.nullable(),
+    // Set when this artifact is the generated output of a deliverable; null for plain chat files.
+    deliverableId: idSchema.nullable(),
     name: z.string().min(1).max(255).openapi({ example: 'Nexus architecture' }),
     type: artifactTypeSchema.openapi({ example: 'document' }),
     status: artifactStatusSchema.openapi({ example: 'ready' }),
@@ -53,10 +56,10 @@ export const artifactSchema = z
 
 // `status` and `createdBy` are server-controlled, so clients never send them.
 // `projectId` comes from the route path; the artifact must belong to that project's conversation.
-export const createArtifactSchema = artifactSchema.pick({
-  conversationId: true,
-  name: true,
-  type: true,
+// Chat creation always targets a conversation, so `conversationId` stays required here even
+// though the stored column is nullable (deliverable artifacts are created server-side).
+export const createArtifactSchema = artifactSchema.pick({ name: true, type: true }).extend({
+  conversationId: idSchema,
 });
 // `projectId`/`conversationId` are excluded: moving an artifact between them would bypass access checks.
 export const updateArtifactSchema = createArtifactSchema.pick({ name: true, type: true }).partial();

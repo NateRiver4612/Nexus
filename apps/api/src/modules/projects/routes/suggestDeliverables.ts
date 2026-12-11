@@ -58,7 +58,9 @@ export const suggestDeliverablesRoute = defineOpenAPIRoute({
       NotFoundError('Onboarding not found for this project.'),
     );
 
-    ensure(onboarding.status === 'in_progress', ConflictError('Onboarding is no longer editable.'));
+    // Only a completed onboarding is final; regenerating while submitted is an edit and
+    // returns the onboarding to the editable state (below).
+    ensure(onboarding.status !== 'completed', ConflictError('Onboarding is already complete.'));
 
     const sources = await KnowledgeRepository(db).listSources(projectId);
     const activeSources = sources.filter((source) => source.status !== 'failed');
@@ -88,7 +90,7 @@ export const suggestDeliverablesRoute = defineOpenAPIRoute({
 
       await tx
         .update(projectOnboarding)
-        .set({ deliverableRun: createdRun.id, updatedAt: new Date() })
+        .set({ deliverableRun: createdRun.id, status: 'in_progress', updatedAt: new Date() })
         .where(eq(projectOnboarding.id, onboardingId));
 
       await enqueueAI({

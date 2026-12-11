@@ -105,18 +105,23 @@ export function ConversationService(db: Db) {
   async function remove({ id, userId }: { id: string; userId: string }) {
     await requireOwned({ id, userId });
 
-    // The FK cascade removes the artifact and attachment rows, so collect their S3 keys first.
-    const artifactService = ArtifactService(db);
-    const attachmentService = AttachmentService(db);
-    const [artifactKeys, attachmentKeys] = await Promise.all([
-      artifactService.listStorageKeysByConversation(id),
-      attachmentService.listStorageKeysByConversation(id),
-    ]);
+    // Attachments always belong to the conversation and are removed with it.
+    const attachmentKeys = await AttachmentService(db).listStorageKeysByConversation(id);
 
-    await repository.delete({ id, userId });
+    // One transaction so the detach and delete can't be split: collect the S3 keys of artifacts
+    // this chat owns (a deliverable's artifact is filtered out), detach the deliverable artifacts
+    // so the conversation cascade spares them, then delete the conversation.
+    const artifactKeys = await db.transaction(async (tx) => {
+      const txArtifactService = ArtifactService(tx);
+      const keys = await txArtifactService.listStorageKeysByConversation(id);
+      await txArtifactService.detachDeliverableArtifacts(id);
+      await ConversationRepository(tx).delete({ id, userId });
+      return keys;
+    });
+
     await Promise.all([
-      artifactService.removeStorageObjects(artifactKeys),
-      attachmentService.removeStorageObjects(attachmentKeys),
+      ArtifactService(db).removeStorageObjects(artifactKeys),
+      AttachmentService(db).removeStorageObjects(attachmentKeys),
     ]);
   }
 
@@ -198,21 +203,29 @@ export function ConversationService(db: Db) {
     userId,
     content,
     attachments = [],
+    deliverableId,
   }: {
     conversationId: string;
     userId: string;
     content: string;
     attachments?: ChatAttachmentType[];
+    deliverableId?: string;
   }): Promise<MessageType> {
     await requireOwned({ id: conversationId, userId });
+
+    // Only the chip fields and the targeted deliverable are stored; extracted text never lands
+    // in `messages.content`.
+    const metadata = {
+      ...(attachments.length ? { attachments } : {}),
+      ...(deliverableId ? { deliverableId } : {}),
+    };
 
     return appendMessage({
       conversationId,
       userId,
       role: 'user',
       content,
-      // Only the chip fields are stored; the extracted text never lands in `messages.content`.
-      metadata: attachments.length ? { attachments } : undefined,
+      metadata: Object.keys(metadata).length ? metadata : undefined,
       attachmentIds: attachments.map((attachment) => attachment.id),
     });
   }

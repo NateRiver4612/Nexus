@@ -170,14 +170,30 @@ export function useSendMessage({
 }) {
   const queryClient = useQueryClient();
   const controllerRef = useRef<AbortController | null>(null);
+  const abortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pending, setPending] = useState<PendingTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Leaving the thread (navigate to another page) mid-reply aborts it; the server still saves what was generated.
-  useEffect(() => () => controllerRef.current?.abort(), []);
+  // Leaving the thread (navigate to another page) mid-reply aborts it; the server still saves
+  // what was generated. The abort is deferred one macrotask so StrictMode's dev-only
+  // setup → cleanup → setup cycle can't kill a send started on mount. Full timeline:
+  // notes/troubleshooting/frontend.md ("Dev-only chat cancel: StrictMode aborts the mount-time send").
+  useEffect(() => {
+    if (abortTimerRef.current) {
+      clearTimeout(abortTimerRef.current);
+      abortTimerRef.current = null;
+    }
+
+    return () => {
+      abortTimerRef.current = setTimeout(() => {
+        abortTimerRef.current = null;
+        controllerRef.current?.abort();
+      }, 0);
+    };
+  }, []);
 
   const send = useCallback(
-    async (content: string, attachments: ChatAttachmentType[] = []) => {
+    async (content: string, attachments: ChatAttachmentType[] = [], deliverableId?: string) => {
       if (controllerRef.current) return;
 
       const controller = new AbortController();
@@ -197,7 +213,11 @@ export function useSendMessage({
       try {
         for await (const event of streamMessage({
           conversationId,
-          input: { content, attachmentIds: attachments.map((attachment) => attachment.id) },
+          input: {
+            content,
+            attachmentIds: attachments.map((attachment) => attachment.id),
+            ...(deliverableId ? { deliverableId } : {}),
+          },
           signal: controller.signal,
         })) {
           if (event.type === 'text-delta') {

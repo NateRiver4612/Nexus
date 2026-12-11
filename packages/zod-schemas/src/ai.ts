@@ -13,7 +13,6 @@ export const aiTaskEnum = z.enum([
   'project-chat',
   'kickoff',
   'research',
-  'artifact-generation',
   'project-health',
   'deliverable-suggestion',
 ]);
@@ -25,9 +24,6 @@ export const runStageEnum = z.enum([
   'drafting_summary',
   'suggesting_deliverables',
   'gathering_context',
-  'drafting_artifact',
-  'rendering_artifact',
-  'saving_artifact',
   'analyzing_project',
   'retrying',
 ]);
@@ -172,6 +168,8 @@ export const createMessageSchema = z.object({
     .max(5)
     .default([])
     .openapi({ example: ['3fa85f64-5717-4562-b3fc-2c963f66afa6'] }),
+  /** The deliverable this turn is generating, when the user clicked Generate. Server-validated. */
+  deliverableId: idSchema.optional(),
 });
 
 export const messagePageQuerySchema = z.object({

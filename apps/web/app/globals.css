@@ -18,6 +18,12 @@
     @apply bg-background font-sans text-sm font-normal leading-relaxed text-foreground;
   }
 
+  /* Workspace shell owns scrolling; keep the document/root from adding a second scrollbar. */
+  html:has(.app-shell),
+  body:has(.app-shell) {
+    overflow: hidden;
+  }
+
   /* Tailwind v4's preflight no longer sets pointer on buttons (the browser default is
      `default`). Utilities still win, so `disabled:cursor-not-allowed` / `cursor-default`
      keep working on top of this. */

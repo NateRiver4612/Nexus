@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import type { ArtifactRefType } from '@nexus/types';
 import { Newspaper, PanelLeft } from 'lucide-react';
@@ -8,7 +8,7 @@ import { usePanelRef } from 'react-resizable-panels';
 
 import { Button } from '@/components/ui/button';
 import { ResizableGroup, ResizablePanel, ResizableSeparator } from '@/components/ui/resizable';
-import { useGetConversations } from '@/hooks/useAi';
+import { useCreateConversation, useGetConversations } from '@/hooks/useAi';
 import { useArtifactPanel } from '@/hooks/useArtifactPanel';
 import { useGetArtifacts } from '@/hooks/useArtifacts';
 
@@ -85,6 +85,64 @@ export function AssistantView({ projectId }: { projectId: string }) {
     else panel.collapse();
   };
 
+  const deliverable = searchParams.get('deliverable');
+  const deliverableName = searchParams.get('name');
+  const requestedArtifact = searchParams.get('artifact');
+
+  const [initialMessage, setInitialMessage] = useState<{
+    content: string;
+    deliverableId: string;
+  } | null>(null);
+  const createConversation = useCreateConversation(projectId);
+  // The list only reflects a new thread after its invalidated refetch lands, so the effect below
+  // re-runs with an empty list in between. Guard so one deep-link never creates two threads.
+  const createdConversationRef = useRef(false);
+
+  // Resolve an `?artifact=` deep-link from any of the project's artifacts, not just this thread's.
+  const { data: projectArtifacts } = useGetArtifacts({
+    projectId,
+    enabled: Boolean(requestedArtifact),
+  });
+
+  // Capture a "Generate …" deep-link once, then strip it so reloads/thread switches don't resend.
+  useEffect(() => {
+    if (!deliverable) return;
+    setInitialMessage({
+      content: deliverableName ? `Generate ${deliverableName}` : 'Generate this deliverable',
+      deliverableId: deliverable,
+    });
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('deliverable');
+    params.delete('name');
+    router.replace(`${pathname}${params.toString() ? `?${params.toString()}` : ''}`);
+  }, [deliverable, deliverableName, pathname, router, searchParams]);
+
+  // Open a deep-linked artifact once it's in the project list.
+  useEffect(() => {
+    if (!requestedArtifact) return;
+    const match = (projectArtifacts ?? []).find((item) => item.id === requestedArtifact);
+    if (!match) return;
+    const ref = toArtifactRefs([match])[0];
+    if (ref) openArtifact(ref);
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('artifact');
+    router.replace(`${pathname}${params.toString() ? `?${params.toString()}` : ''}`);
+  }, [requestedArtifact, projectArtifacts, openArtifact, pathname, router, searchParams]);
+
+  // A "Generate …" deep-link needs a thread; create one if the project has none yet.
+  useEffect(() => {
+    if (!initialMessage || conversations === undefined) return;
+    if (conversations.length > 0 || createdConversationRef.current) return;
+    createdConversationRef.current = true;
+    void createConversation
+      .mutateAsync({ title: 'New conversation' })
+      .then((created) => select(created.id))
+      .catch(() => {
+        // Let a later render retry if creation failed.
+        createdConversationRef.current = false;
+      });
+  }, [initialMessage, conversations, createConversation, select]);
+
   return (
     <ResizableGroup
       orientation="horizontal"
@@ -148,6 +206,8 @@ export function AssistantView({ projectId }: { projectId: string }) {
                 projectId={projectId}
                 conversationId={selectedId}
                 onOpenArtifact={openArtifact}
+                initialMessage={initialMessage ?? undefined}
+                onInitialMessageSent={() => setInitialMessage(null)}
               />
             ) : (
               <p className="pt-20 text-center text-sm text-muted-foreground">

@@ -1,8 +1,9 @@
-import { and, desc, eq, getTableColumns, isNull, max, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, isNotNull, isNull, max, sql } from 'drizzle-orm';
 
 import {
   artifacts,
   artifactVersions,
+  deliverables,
   type Db,
   type NewArtifact,
   type NewArtifactVersion,
@@ -60,6 +61,32 @@ export const ArtifactRepository = (db: Db) => ({
       .orderBy(desc(artifacts.createdAt))
       .limit(1);
     return rows[0];
+  },
+
+  /** The single artifact generated for a deliverable (unique per deliverable), if any. */
+  async findByDeliverable(deliverableId: string) {
+    const rows = await db
+      .select()
+      .from(artifacts)
+      .where(eq(artifacts.deliverableId, deliverableId))
+      .limit(1);
+    return rows[0];
+  },
+
+  /** The artifact generated for the project deliverable with this name, if any. */
+  async findByDeliverableName({ projectId, name }: { projectId: string; name: string }) {
+    const rows = await db
+      .select({ artifact: artifacts })
+      .from(artifacts)
+      .innerJoin(deliverables, eq(artifacts.deliverableId, deliverables.id))
+      .where(
+        and(
+          eq(deliverables.projectId, projectId),
+          sql`lower(${deliverables.name}) = lower(${name})`,
+        ),
+      )
+      .limit(1);
+    return rows[0]?.artifact;
   },
 
   /**
@@ -145,11 +172,22 @@ export const ArtifactRepository = (db: Db) => ({
   },
 
   async listVersionStorageKeysByConversation(conversationId: string) {
-    const rows = await db
-      .select({ storageKey: artifactVersions.storageKey })
+    return db
+      .select({
+        storageKey: artifactVersions.storageKey,
+        deliverableId: artifacts.deliverableId,
+      })
       .from(artifactVersions)
       .innerJoin(artifacts, eq(artifactVersions.artifactId, artifacts.id))
       .where(eq(artifacts.conversationId, conversationId));
-    return rows.map((row) => row.storageKey);
+  },
+
+  /** Nulls `conversation_id` on this conversation's deliverable artifacts so deleting the chat
+   *  (and its cascade) leaves them intact. */
+  async detachDeliverableArtifactsFromConversation(conversationId: string) {
+    await db
+      .update(artifacts)
+      .set({ conversationId: null })
+      .where(and(eq(artifacts.conversationId, conversationId), isNotNull(artifacts.deliverableId)));
   },
 });

@@ -33,6 +33,7 @@ import {
 import { deliverableKeys } from '@/hooks/queryKeys';
 
 import type { StepHandle } from './shared';
+import { RegenerateDeliverablesDialog } from './RegenerateDeliverablesDialog';
 import { DELIVERABLE_KIND_ICONS } from '@nexus/zod-schemas/constants';
 
 type Step4Props = {
@@ -110,6 +111,7 @@ export function Step4({
   const [editing, setEditing] = useState<DeliverableType | null>(null);
   const [editName, setEditName] = useState('');
   const [editDescription, setEditDescription] = useState('');
+  const [isRegenerateConfirmOpen, setIsRegenerateConfirmOpen] = useState(false);
   const autoTriggered = useRef(false);
 
   const categoryDeliverables = useMemo(
@@ -174,7 +176,9 @@ export function Step4({
       onDraftChange?.({
         deliverables: next.flatMap((value) => {
           const row = categoryDeliverables.find((item) => item.id === value.value);
-          return row ? [{ id: value.value, name: row.name, kind: row.kind }] : [];
+          return row
+            ? [{ id: value.value, name: row.name, kind: row.kind, description: row.description }]
+            : [];
         }),
       });
     }
@@ -194,7 +198,7 @@ export function Step4({
         const row = rowById.get(item.value);
         if (!row) return [];
 
-        return [{ id: item.value, name: row.name, kind: row.kind }];
+        return [{ id: item.value, name: row.name, kind: row.kind, description: row.description }];
       });
 
       onDraftChange({ deliverables: next });
@@ -211,7 +215,9 @@ export function Step4({
       // Stale or other-category draft entries are dropped.
       const selected = values.flatMap((value) => {
         const row = rowById.get(value.value);
-        return row ? [{ id: value.value, name: row.name, kind: row.kind }] : [];
+        return row
+          ? [{ id: value.value, name: row.name, kind: row.kind, description: row.description }]
+          : [];
       });
 
       if (selected.length === 0) {
@@ -232,6 +238,9 @@ export function Step4({
     if (!projectId || !onboardingId || suggestDeliverables.isPending) return;
     void suggestDeliverables.mutateAsync({ projectId, onboardingId }).catch(() => {});
   };
+
+  // Replacing existing deliverables is destructive (clears the selection), so confirm first.
+  const openRegenerateConfirm = () => setIsRegenerateConfirmOpen(true);
 
   const openEdit = (row: DeliverableType) => {
     setEditing(row);
@@ -323,7 +332,7 @@ export function Step4({
               type="button"
               size="sm"
               variant="outline"
-              onClick={handleRegenerate}
+              onClick={openRegenerateConfirm}
               isLoading={suggestDeliverables.isPending}
             >
               <RotateCw className="size-3.5" />
@@ -367,7 +376,7 @@ export function Step4({
             type="button"
             size="sm"
             variant="secondary"
-            onClick={handleRegenerate}
+            onClick={openRegenerateConfirm}
             isLoading={suggestDeliverables.isPending}
           >
             <RotateCw className="size-3.5" />
@@ -426,6 +435,16 @@ export function Step4({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <RegenerateDeliverablesDialog
+        open={isRegenerateConfirmOpen}
+        onOpenChange={setIsRegenerateConfirmOpen}
+        isPending={suggestDeliverables.isPending}
+        onConfirm={() => {
+          setIsRegenerateConfirmOpen(false);
+          handleRegenerate();
+        }}
+      />
     </FormProvider>
   );
 }

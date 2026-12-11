@@ -17,6 +17,7 @@ import { getActiveResearchRoute } from '../../research/routes/getActiveResearch'
 import { removeResearchSourceRoute } from '../../research/routes/removeResearchSource';
 import { getProjectsRoute } from './getProjects';
 import { removeDeliverableRoute } from './removeDeliverable';
+import { reopenOnboardingRoute } from './reopenOnboarding';
 import { submitProjectOnboardingRoute } from './submitOnboarding';
 import { suggestDeliverablesRoute } from './suggestDeliverables';
 import { saveOnboardingRoute } from './saveOnboarding';
@@ -43,6 +44,10 @@ export function projectRoutes() {
     {
       route: completeProjectOnboardingRoute.route,
       handler: completeProjectOnboardingRoute.handler,
+    },
+    {
+      route: reopenOnboardingRoute.route,
+      handler: reopenOnboardingRoute.handler,
     },
     {
       route: suggestDeliverablesRoute.route,

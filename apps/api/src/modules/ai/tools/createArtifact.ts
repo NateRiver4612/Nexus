@@ -1,11 +1,16 @@
 import { z } from '@hono/zod-openapi';
 
 import { normalizeUrl } from '@nexus/shared-helpers';
-import type { ArtifactSourceType } from '@nexus/types';
-import { artifactTypeSchema, chatArtifactTypeSchema } from '@nexus/zod-schemas';
+import type { ArtifactSourceType, DeliverableType } from '@nexus/types';
+import {
+  artifactTypeSchema,
+  chatArtifactTypeSchema,
+  DELIVERABLE_ARTIFACT_TYPE,
+} from '@nexus/zod-schemas';
 
 import { HttpError } from '../../../errors';
 import { ArtifactService } from '../../artifacts/service';
+import { DeliverableService } from '../../deliverables/service';
 import { defineTool } from '../types';
 
 const MIME_TYPE_BY_TYPE = {
@@ -31,6 +36,11 @@ function inferTypeFromName(name: string): z.infer<typeof chatArtifactTypeSchema>
   if (ext === 'md' || ext === 'markdown') return 'document';
   if (ext === 'mmd' || ext === 'mermaid') return 'diagram';
   return undefined;
+}
+
+/** True when the name already looks like a real filename with an extension (e.g. AGENTS.md). */
+function hasFileExtension(name: string) {
+  return /\.[a-z0-9]{1,5}$/i.test(name);
 }
 
 const UNSUPPORTED_CHAT_TYPES = new Set(['presentation', 'spreadsheet', 'pdf']);
@@ -100,16 +110,50 @@ export const createArtifactTool = defineTool({
       .describe(
         'sources: the web URLs this artifact drew on (each with a short display name), from web_search or read_url. Invalid URLs are ignored. Omit for artifacts built purely from the project.',
       ),
+    deliverableId: z
+      .string()
+      .optional()
+      .describe(
+        'deliverableId: when generating one of the project deliverables, its id from the Project deliverables list. Omit for ordinary files.',
+      ),
   }),
   async run({ ctx, args }) {
-    // The filename wins over the model's `type` so a `.md`/`.mmd` always renders correctly.
-    const name = args.name.trim();
-    const resolved = resolveType({ name, type: args.type });
-    if (!resolved.ok) return { content: resolved.error, failed: true };
-
-    const type = resolved.type;
-    const sources = normalizeSources(args.sources);
     const service = ArtifactService(ctx.db);
+
+    // A deliverable fixes the artifact kind and defaults the filename; resolve it up front.
+    let deliverable: DeliverableType | undefined;
+    if (args.deliverableId) {
+      try {
+        deliverable = await DeliverableService(ctx.db).ensureSelected(
+          ctx.projectId,
+          args.deliverableId,
+        );
+      } catch (error) {
+        if (error instanceof HttpError && error.type === 'ValidationError') {
+          return {
+            content: `${error.message} Nothing was saved; do not tell the user it was.`,
+            failed: true,
+          };
+        }
+        throw error;
+      }
+    }
+
+    // The filename wins over the model's `type` so a `.md`/`.mmd` always renders correctly. For a
+    // deliverable, its kind picks the type and its name is the default unless a real file was named.
+    const requestedName = args.name.trim();
+    const name = deliverable && !hasFileExtension(requestedName) ? deliverable.name : requestedName;
+
+    let type: z.infer<typeof chatArtifactTypeSchema>;
+    if (deliverable) {
+      type = DELIVERABLE_ARTIFACT_TYPE[deliverable.kind];
+    } else {
+      const resolved = resolveType({ name, type: args.type });
+      if (!resolved.ok) return { content: resolved.error, failed: true };
+      type = resolved.type;
+    }
+
+    const sources = normalizeSources(args.sources);
     const writeKey = name.toLowerCase();
     const startedAt = Date.now();
 
@@ -131,39 +175,49 @@ export const createArtifactTool = defineTool({
         };
       }
 
-      // Project, conversation and user come from the server context, never from model arguments.
-      const existing = await service.findByName({ conversationId: ctx.conversationId, name });
+      // A targeted deliverable versions its own artifact even if it was created in another
+      // conversation; otherwise match a same-name file within this conversation.
+      const existing = deliverable
+        ? await service.findByDeliverable(deliverable.id)
+        : await service.findByName({ conversationId: ctx.conversationId, name });
+
       if (existing) {
+        // Uploaded files land in the artifact library under their real kind (image/pdf/audio/
+        // video/file), which chat can't rewrite. Versioning one with text would mismatch its
+        // type/MIME, so refuse and make the model pick a different filename.
         const existingType = chatArtifactTypeSchema.safeParse(existing.type);
         if (!existingType.success) {
           return {
-            content: `An artifact named "${existing.name}" already exists with type "${existing.type}". Choose a different filename. Nothing was saved; do not tell the user it was.`,
+            content: `The filename "${existing.name}" is taken by an artifact chat can't rewrite. Choose a different filename. Nothing was saved; do not tell the user it was.`,
             failed: true,
           };
         }
 
+        const savedType = deliverable ? type : existingType.data;
         const { artifact, version } = await service.addVersion({
           artifactId: existing.id,
           content: args.content,
-          mimeType: MIME_TYPE_BY_TYPE[existingType.data],
+          mimeType: MIME_TYPE_BY_TYPE[savedType],
           sources,
           userId: ctx.userId,
         });
-        ctx.artifactWrites.set(writeKey, {
-          artifactId: artifact.id,
-          version,
-          type: existingType.data,
-        });
+        ctx.artifactWrites.set(writeKey, { artifactId: artifact.id, version, type: savedType });
         await holdCreatingStage(startedAt);
 
         return {
           content: `Saved a new version of "${artifact.name}" and it's open for the user. Reply with a short confirmation that names the file, e.g. "Saved ${artifact.name}." — do not summarize or describe the contents.`,
-          artifact: { id: artifact.id, name: artifact.name, type: existingType.data, version },
+          artifact: { id: artifact.id, name: artifact.name, type: savedType, version },
         };
       }
 
       const { artifact, version } = await service.createWithContent({
-        input: { projectId: ctx.projectId, conversationId: ctx.conversationId, name, type },
+        input: {
+          projectId: ctx.projectId,
+          conversationId: ctx.conversationId,
+          ...(deliverable ? { deliverableId: deliverable.id } : {}),
+          name,
+          type,
+        },
         content: args.content,
         mimeType: MIME_TYPE_BY_TYPE[type],
         sources,

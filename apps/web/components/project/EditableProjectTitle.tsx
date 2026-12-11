@@ -64,9 +64,8 @@ export const EditableProjectTitle = ({ projectId, name }: EditableProjectTitlePr
         onFocus={(event) => event.currentTarget.select()}
         onBlur={commitEditing}
         onKeyDown={handleKeyDown}
-        maxLength={255}
         aria-label="Project name"
-        className="min-w-0 flex-1 border-b border-border bg-transparent lg:text-xl 2xl:text-3xl font-bold outline-none"
+        className="min-w-0 flex-1 w-full border-b border-border bg-transparent lg:text-xl 2xl:text-3xl font-bold outline-none"
       />
     );
   }

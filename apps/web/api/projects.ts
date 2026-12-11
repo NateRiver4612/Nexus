@@ -74,6 +74,17 @@ export async function submitProjectOnboarding(input: {
   )) as SubmitOnboardingOutputType;
 }
 
+export async function reopenOnboarding(input: {
+  projectId: string;
+  onboardingId: string;
+}): Promise<OnboardingStateType> {
+  return (await handleResponse(
+    await apiClient.api.v1.projects[':projectId'].onboarding[':onboardingId'].reopen.$post({
+      param: { projectId: input.projectId, onboardingId: input.onboardingId },
+    }),
+  )) as OnboardingStateType;
+}
+
 export async function completeProjectOnboarding(input: {
   projectId: string;
   onboardingId: string;

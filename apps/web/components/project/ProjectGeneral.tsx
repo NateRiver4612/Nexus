@@ -91,7 +91,7 @@ export const ProjectGeneral = ({ data, isLoading, className }: ProjectGeneralPro
           </span>
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 ">
           <EditableProjectTitle projectId={data.id} name={data.name} />
         </div>
 

@@ -6,7 +6,7 @@ import type { KnowledgeChunkGroup } from '../kickoff/context';
 import {
   attemptToolCallWithRetry,
   type AttemptToolCallFailure,
-} from '../kickoff/generate/toolCall';
+} from '../ai/generate/toolCall';
 import {
   buildDeliverableSuggestionSystemPrompt,
   buildDeliverableSuggestionUserPrompt,
