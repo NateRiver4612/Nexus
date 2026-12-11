@@ -48,6 +48,17 @@ export function formatCurrentTurnAttachments(
   return blocks.join('\n\n');
 }
 
+/**
+ * The current turn's attached filenames for the system prompt, so the model can bind a request
+ * like "read this file" or "the new one" to a name instead of guessing an artifact.
+ */
+export function formatAttachedFiles(attachments: { name: string; chars: number }[]): string {
+  if (attachments.length === 0) return '';
+  return attachments
+    .map((attachment) => `- ${attachment.name} (${attachment.chars} chars)`)
+    .join('\n');
+}
+
 /** One-line stubs for earlier-turn attachments; the model reopens them with read_attachment. */
 export function formatAttachmentStubs(attachments: { name: string; chars: number }[]): string {
   if (attachments.length === 0) return '';

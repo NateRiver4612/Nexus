@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import {
   attachmentsOf,
+  formatAttachedFiles,
   formatAttachmentStubs,
   formatCurrentTurnAttachments,
 } from '../../chat/attachmentContext';
@@ -43,6 +44,21 @@ describe('formatCurrentTurnAttachments', () => {
     expect(out).toContain('name="c.txt"');
     expect(out).toContain('omitted="true"');
     expect(out).not.toContain('z');
+  });
+});
+
+describe('formatAttachedFiles', () => {
+  test('returns nothing when there are no attachments', () => {
+    expect(formatAttachedFiles([])).toBe('');
+  });
+
+  test('lists each attached filename with its char count', () => {
+    expect(
+      formatAttachedFiles([
+        { name: 'interview-notes.md', chars: 3_412 },
+        { name: 'design.txt', chars: 84 },
+      ]),
+    ).toBe('- interview-notes.md (3412 chars)\n- design.txt (84 chars)');
   });
 });
 

@@ -10,6 +10,8 @@ const makeCtx = (allowedUrls: string[]): ToolContext => ({
   projectId: 'project-1',
   conversationId: 'conversation-1',
   userId: 'user-1',
+  taskId: null,
+  milestoneId: null,
   allowedUrls: new Set(allowedUrls),
   artifactWrites: new Map(),
 });
