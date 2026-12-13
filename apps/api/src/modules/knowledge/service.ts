@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
@@ -71,8 +73,8 @@ export function KnowledgeService(db: Db) {
     const created: KnowledgeSourceType[] = [];
 
     for (const item of input.inputs) {
-      // Knowledge storage keys are filename-based, so a re-upload reuses the key; drop the
-      // previous document's cached PDF preview before the new bytes are processed.
+      // A retried submission can reuse the uploaded key, so drop any cached PDF preview from a
+      // previous processing run before the bytes are ingested again.
       if ((item.sourceType === 'file' || item.sourceType === 'audio') && item.storageKey) {
         await deletePdfPreview(item.storageKey);
       }
@@ -179,10 +181,13 @@ export function KnowledgeService(db: Db) {
     return deleted.map(toSourceView);
   }
 
-  async function getUploadUrl(
-    input: CreateUploadUrlInputType,
-  ): Promise<CreateUploadUrlResponseType> {
-    const key = `knowledge/${input.name}`;
+  async function getUploadUrl({
+    projectId,
+    ...input
+  }: CreateUploadUrlInputType & { projectId: string }): Promise<CreateUploadUrlResponseType> {
+    // Namespace by project and a random id: filename-only keys let two uploads of the same
+    // name collide and overwrite each other's bytes.
+    const key = `knowledge/${projectId}/${randomUUID()}`;
     const { url, bucket } = await presignPutUrl(key, input.mimeType);
     return { url, key, bucket };
   }

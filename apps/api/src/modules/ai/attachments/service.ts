@@ -123,8 +123,8 @@ export function AttachmentService(db: Db) {
   }): Promise<{ attachmentId: string; url: string }> {
     const conversation = await conversations.get({ id: conversationId, userId });
 
-    // Server-generated key: knowledge's `knowledge/${name}` key collides and skips access
-    // checks, so chat attachments get their own namespaced, collision-free path.
+    // Server-generated, conversation-scoped key: chat attachments live in their own namespace
+    // (not the project knowledge one) so access stays tied to the conversation that owns them.
     const storageKey = `chat/${conversation.projectId}/${conversationId}/${randomUUID()}`;
     const { url } = await presignPutUrl(storageKey, mimeType);
 
