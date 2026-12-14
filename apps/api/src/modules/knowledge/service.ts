@@ -4,12 +4,13 @@ import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
 import { referencedStorageKeys } from '../../storage-references';
+import { reuseSharedBytes } from '../../storage-keys';
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { env } from '../../env';
 import { getOpenAIProvider } from '../ai/providers';
 import { chunkText } from './chunk';
-import { extractSourceText } from './extract';
+import { extractAudioFromBuffer, extractFromBuffer, extractSourceText } from './extract';
 import { extractFromYoutube } from './youtube';
 import { KnowledgeRepository, type SourceRow } from './repository';
 import type { Db } from '@nexus/db';
@@ -300,17 +301,6 @@ export function KnowledgeService(db: Db) {
     const source = await repository.getSourceById(sourceId);
     if (!source) throw new Error('source not found');
 
-    // Best-effort: a thumbnail is a nice-to-have and must never fail ingestion.
-    if (source.storageKey && isThumbnailableMime(source.mimeType)) {
-      await enqueueThumbnail({
-        storageKey: source.storageKey,
-        mimeType: source.mimeType ?? '',
-        name: source.name,
-      }).catch((error) => {
-        console.warn(`[knowledge] could not enqueue thumbnail for ${source.id}`, error);
-      });
-    }
-
     await repository.updateSource(sourceId, { status: 'processing', errorMessage: null });
     // Publish path: `publishStatus` writes to Redis channel `knowledge:${projectId}`, which
     // the SSE route `GET /:projectId/sources/events` (routes/index.ts) subscribes to and
@@ -318,6 +308,39 @@ export function KnowledgeService(db: Db) {
     await publishStatus(source.projectId, sourceId, 'processing');
 
     try {
+      // Direct uploads land under a random key. Hash the bytes while we have them and move the
+      // object to the project's content-addressed key, so identical files share one object.
+      // Chat-promoted sources already carry a `files/...` key, so this only touches real uploads.
+      let stored: { body: Buffer; contentType: string } | null = null;
+      const originalKey = source.storageKey;
+      if (
+        originalKey &&
+        (source.sourceType === 'file' || source.sourceType === 'audio') &&
+        !originalKey.startsWith(`files/${source.projectId}/`)
+      ) {
+        const { body, contentType, storageKey } = await reuseSharedBytes({
+          db,
+          projectId: source.projectId,
+          storageKey: originalKey,
+          mimeType: source.mimeType,
+          persistKey: (key) => repository.updateSource(sourceId, { storageKey: key }),
+        });
+        stored = { body, contentType };
+        source.storageKey = storageKey;
+      }
+
+      // Best-effort: a thumbnail is a nice-to-have and must never fail ingestion. Enqueued after
+      // any relocation so it works from the final storage key.
+      if (source.storageKey && isThumbnailableMime(source.mimeType)) {
+        await enqueueThumbnail({
+          storageKey: source.storageKey,
+          mimeType: source.mimeType ?? '',
+          name: source.name,
+        }).catch((error) => {
+          console.warn(`[knowledge] could not enqueue thumbnail for ${source.id}`, error);
+        });
+      }
+
       // YouTube: fetch transcript + title together; the title becomes the
       // source name once ingestion succeeds.
       const youtube =
@@ -330,7 +353,27 @@ export function KnowledgeService(db: Db) {
           ? source.content
           : null;
 
-      const rawText = seededText ?? (youtube ? youtube.content : await extractSourceText(source));
+      // Reuse the bytes fetched for relocation instead of reading the object a second time.
+      let rawText: string;
+      if (seededText) {
+        rawText = seededText;
+      } else if (youtube) {
+        rawText = youtube.content;
+      } else if (stored) {
+        rawText =
+          source.sourceType === 'audio'
+            ? await extractAudioFromBuffer({
+                body: stored.body,
+                name: source.name,
+                mimeType: source.mimeType ?? stored.contentType,
+              })
+            : await extractFromBuffer({
+                body: stored.body,
+                mime: source.mimeType ?? stored.contentType,
+              });
+      } else {
+        rawText = await extractSourceText(source);
+      }
       const updatedName = youtube && youtube.title !== 'Untitled' ? youtube.title : undefined;
 
       const text = sanitizeExtractedText(rawText);

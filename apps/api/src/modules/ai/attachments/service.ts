@@ -11,62 +11,20 @@ import {
   NotFoundError,
   ValidationError,
 } from '../../../errors';
+import { getObject, getObjectSize, presignGetUrl, presignPutUrl } from '../../../storage';
+import { discardObject, discardUnreferencedObjects, reuseSharedBytes } from '../../../storage-keys';
+import { getPdfPreview, isPdfPreviewMime } from '../../../documents/preview';
 import {
-  deleteObject,
-  getObject,
-  getObjectSize,
-  presignGetUrl,
-  presignPutUrl,
-  putObject,
-} from '../../../storage';
-import { referencedStorageKeys } from '../../../storage-references';
-import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../../documents/preview';
-import {
-  deleteThumbnail,
   ensureThumbnail,
   getThumbnailUrl as presignThumbnailUrl,
   isThumbnailableMime,
   type ThumbnailResult,
 } from '../../../thumbnails';
 import { enqueueThumbnail } from '../../../thumbnails/queue';
-import {
-  extractAudioFromBuffer,
-  extractFromBuffer,
-  fetchStoredObject,
-} from '../../knowledge/extract';
+import { extractAudioFromBuffer, extractFromBuffer } from '../../knowledge/extract';
 import { sanitizeExtractedText } from '../../knowledge/helpers';
 import { ConversationService } from '../conversations/service';
-import { contentHash, contentStorageKey } from './contentKey';
 import { AttachmentRepository } from './repository';
-
-/**
- * Moves an upload to its content-addressed key so identical bytes in the same project share one
- * object. Returns the key to use and, when the move succeeded, the now-redundant per-upload key.
- * Best-effort: on any storage error the caller keeps the original key and the file still works.
- */
-async function relocateToContentKey({
-  projectId,
-  storageKey,
-  mimeType,
-  body,
-}: {
-  projectId: string;
-  storageKey: string;
-  mimeType: string;
-  body: Buffer;
-}): Promise<{ key: string; redundantKey?: string }> {
-  const canonical = contentStorageKey({ projectId, hash: contentHash(body) });
-  if (canonical === storageKey) return { key: storageKey };
-
-  try {
-    // Reuse the existing object when the same bytes were uploaded before in this project.
-    if ((await getObjectSize(canonical)) === null) await putObject(canonical, body, mimeType);
-    return { key: canonical, redundantKey: storageKey };
-  } catch (error) {
-    console.warn(`[attachments] could not dedupe ${storageKey} to ${canonical}`, error);
-    return { key: storageKey };
-  }
-}
 
 function toView(row: ConversationAttachment): AttachmentType {
   return {
@@ -171,24 +129,15 @@ export function AttachmentService(db: Db) {
         throw new Error('File exceeds the 25 MB limit.');
       }
 
-      const { body } = await fetchStoredObject(attachment.storageKey);
-
       // Identical bytes in this project resolve to one object, so the knowledge source created on
       // send (and any later re-upload) can share this file instead of storing another copy.
-      const { key: storageKey, redundantKey } = await relocateToContentKey({
+      const { body, storageKey } = await reuseSharedBytes({
+        db,
         projectId,
         storageKey: attachment.storageKey,
         mimeType: attachment.mimeType,
-        body,
+        persistKey: (key) => repository.update(attachmentId, { storageKey: key }),
       });
-      if (redundantKey) {
-        // Point the row at the shared object before dropping the per-upload copy.
-        await repository.update(attachmentId, { storageKey });
-        await deleteObject(redundantKey).catch((error) => {
-          // Best-effort: the row already uses the shared object; an orphaned upload costs storage only.
-          console.warn(`[attachments] could not delete redundant object ${redundantKey}`, error);
-        });
-      }
 
       // Images are cheap to render from the bytes we already hold; Office/CSV go to the queue
       // so a LibreOffice conversion never blocks this request.
@@ -262,8 +211,7 @@ export function AttachmentService(db: Db) {
 
     // The upload may share a content-addressed object with another attachment or a knowledge
     // source; only remove the bytes once nothing else references them.
-    const referenced = await referencedStorageKeys({ db, keys: [attachment.storageKey] });
-    if (!referenced.has(attachment.storageKey)) await discardObject(attachment.storageKey);
+    await discardUnreferencedObjects({ db, keys: [attachment.storageKey] });
   }
 
   async function getDownloadUrl({
@@ -411,11 +359,6 @@ export function AttachmentService(db: Db) {
     return repository.listStorageKeysByConversation(conversationId);
   }
 
-  /** Best-effort; a failed S3 delete must not block the conversation deletion. */
-  async function removeStorageObjects(storageKeys: string[]) {
-    await Promise.all(storageKeys.map((key) => discardObject(key)));
-  }
-
   return {
     createUploadUrl,
     confirm,
@@ -428,19 +371,7 @@ export function AttachmentService(db: Db) {
     getCharCounts,
     findByName,
     listStorageKeysByConversation,
-    removeStorageObjects,
   };
 }
 
 export type AttachmentServiceType = ReturnType<typeof AttachmentService>;
-
-async function discardObject(key: string) {
-  try {
-    await deleteObject(key);
-    await deleteThumbnail(key);
-    await deletePdfPreview(key);
-  } catch (error) {
-    // Best-effort: a leftover object costs storage only, and must not mask the real outcome.
-    console.warn(`[attachments] could not delete S3 object ${key}`, error);
-  }
-}
