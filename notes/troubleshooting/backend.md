@@ -72,3 +72,10 @@ generic card instead of failing. Word documents still go through Gotenberg → P
 Only the first sheet and a bounded slice (8 rows × 5 columns) are drawn, with cell text truncated —
 enough to read as a spreadsheet at 480px, but not a faithful full-sheet render. It draws from cell
 values only, so charts, cell colors, and formatting are lost.
+
+## Knowledge retrieval → pgvector index usage
+
+The embedding column has an HNSW index, but pgvector only uses it when you `ORDER BY` the raw
+distance operator ascending. We sorted by `1 - distance` descending instead — same ranking, but
+the planner can't match the index, so it fell back to a scan + sort. Fix: keep `1 - distance` for
+the similarity filter/score, but `ORDER BY cosineDistance(...) ASC`.

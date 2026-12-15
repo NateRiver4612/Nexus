@@ -3,8 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
-import { referencedStorageKeys } from '../../storage-references';
-import { reuseSharedBytes } from '../../storage-keys';
+import { discardUnreferencedObjects, reuseSharedBytes, withStorageKeyLock } from '../../storage-keys';
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { env } from '../../env';
@@ -21,7 +20,7 @@ import type {
   KnowledgeSourceType,
 } from '@nexus/types';
 import { mapInputToRow, publishStatus, sanitizeExtractedText, toSourceView } from './helpers';
-import { enqueueKnowledge, KNOWLEDGE_QUEUE_PROCESS, KNOWLEDGE_QUEUE_REMOVE } from './queues';
+import { enqueueKnowledge, KNOWLEDGE_QUEUE_PROCESS } from './queues';
 import {
   getThumbnailUrl as presignThumbnailUrl,
   isThumbnailableMime,
@@ -106,19 +105,27 @@ export function KnowledgeService(db: Db) {
     const created: KnowledgeSourceType[] = [];
 
     for (const attachment of attachments) {
-      const rows = await repository.insertSource({
-        projectId,
-        sourceType: attachment.mimeType.startsWith('audio/') ? 'audio' : 'file',
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.size,
-        storageKey: attachment.storageKey,
-        content: attachment.extractedText,
-        status: 'pending',
-        createdBy: userId,
-      });
+      // This row points at an already-content-addressed key, so serialize the insert with any
+      // concurrent delete of the same bytes. Uploads must not be dropped, so run without the lock
+      // if it can't be acquired.
+      const { value: rows } = await withStorageKeyLock(
+        attachment.storageKey,
+        () =>
+          repository.insertSource({
+            projectId,
+            sourceType: attachment.mimeType.startsWith('audio/') ? 'audio' : 'file',
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.size,
+            storageKey: attachment.storageKey,
+            content: attachment.extractedText,
+            status: 'pending',
+            createdBy: userId,
+          }),
+        { requireLock: false },
+      );
 
-      created.push(...(await enqueueForIngestion(rows)));
+      created.push(...(await enqueueForIngestion(rows ?? [])));
     }
 
     return created;
@@ -133,20 +140,10 @@ export function KnowledgeService(db: Db) {
     const deleted = await repository.deleteSource(sourceId, projectId);
     if (!deleted) return null;
 
-    const storageKey = deleted.storageKey;
-    if (storageKey) {
-      // The bytes can be shared with a chat attachment or another source, so remove the object
-      // only once nothing else still points at it.
-      const referenced = await referencedStorageKeys({ db, keys: [storageKey] });
-      if (!referenced.has(storageKey)) {
-        await enqueueKnowledge({
-          name: KNOWLEDGE_QUEUE_REMOVE,
-          jobId: `ingest-${sourceId}-cleanup`,
-          data: {
-            storageKey,
-          },
-        });
-      }
+    // The bytes can be shared with a chat attachment or another source, so remove the object
+    // inline, and only once nothing else still points at it.
+    if (deleted.storageKey) {
+      await discardUnreferencedObjects({ db, keys: [deleted.storageKey] });
     }
 
     return toSourceView(deleted);
@@ -163,21 +160,7 @@ export function KnowledgeService(db: Db) {
     const storageKeys = deleted
       .map((row) => row.storageKey)
       .filter((key): key is string => key !== null);
-    const referenced = await referencedStorageKeys({ db, keys: storageKeys });
-    const queued = new Set<string>();
-
-    for (const row of deleted) {
-      if (!row.storageKey || referenced.has(row.storageKey) || queued.has(row.storageKey)) continue;
-
-      queued.add(row.storageKey);
-      await enqueueKnowledge({
-        name: KNOWLEDGE_QUEUE_REMOVE,
-        jobId: `ingest-${row.id}-cleanup`,
-        data: {
-          storageKey: row.storageKey,
-        },
-      });
-    }
+    await discardUnreferencedObjects({ db, keys: storageKeys });
 
     return deleted.map(toSourceView);
   }

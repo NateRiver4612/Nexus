@@ -34,6 +34,8 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 
 **Security, AI & frontend** 18. [Security and access control](#18-security-and-access-control) 19. [AI orchestration](#19-ai-orchestration) 20. [Frontend data layer](#20-frontend-data-layer) 21. [Structured output (constrained generation)](#21-structured-output-constrained-generation) 22. [Corrective retry (error-feedback retry)](#22-corrective-retry-error-feedback-retry) 23. [Human-in-the-loop (HITL) approval](#23-human-in-the-loop-hitl-approval) 24. [Optimistic concurrency control (stale-write rejection)](#24-optimistic-concurrency-control-stale-write-rejection)
 
+**Storage lifecycle** 25. [Content-addressed storage with reference-aware deletion](#25-content-addressed-storage-with-reference-aware-deletion) 26. [Distributed locking for check-then-act on shared external state](#26-distributed-locking-for-check-then-act-on-shared-external-state)
+
 ---
 
 ## 1. Modular monolith with layered modules
@@ -486,9 +488,12 @@ stops work the user no longer wants.
 ## 13. Object storage offload with presigned URLs
 
 **Concept** — File bytes live in S3/MinIO; PostgreSQL stores only metadata and keys. Clients upload and
-download directly against short-lived presigned URLs, so the API never proxies large bodies.
+download directly against short-lived presigned URLs, so the API never proxies large bodies. Uploads
+are content-addressed and project-scoped (`files/<projectId>/<hash>`), so identical files share one
+object — see #25.
 
-**Where** — `apps/api/src/storage.ts`, knowledge upload/download routes, artifact content storage.
+**Where** — `apps/api/src/storage.ts`, `apps/api/src/storage-keys.ts`, knowledge upload/download
+routes, artifact content storage.
 
 **Maps to** — `docs/backend-architecture.md` core infrastructure (S3/MinIO) and
 `docs/system-design.md` knowledge/artifact management.
@@ -528,7 +533,9 @@ one transaction.
 
 **Example** — A PDF is extracted to text, null bytes are stripped, split into ~800-token chunks with ~10%
 overlap, embedded when `OPENAI_API_KEY` is set, then all chunks for that source are replaced atomically.
-If anything fails, the old chunks remain and the job retries.
+If anything fails, the old chunks remain and the job retries. When a source is being moved to its
+content-addressed key, ingestion extracts from the bytes it already fetched instead of reading S3 a
+second time (`knowledge/service.ts:356-376`).
 
 **Code**
 
@@ -627,7 +634,9 @@ means a dropped connection degrades UX instead of breaking it.
 ## 17. Resilience: graceful degradation, compensation, and error taxonomy
 
 **Concept** — Optional dependencies degrade instead of failing the request; side effects that can't be
-rolled back are cleaned up; non-critical writes are best-effort; errors share one taxonomy.
+rolled back are cleaned up; non-critical writes are best-effort; errors share one taxonomy. Shared
+storage is reference-aware: bytes are deleted only once nothing else points at them, an owner's new
+key is persisted before the old copy is dropped, and each discard is best-effort — see #25.
 
 **Where** — Research (optional), embeddings (optional), artifact upload/insert ordering, checkpoint
 writes, `errors.ts`.
@@ -667,7 +676,9 @@ be compensated, and what is best-effort is what keeps partial failures from beco
 
 **Concept** — Authentication is session-based middleware; authorization is resource-level (workspace
 membership), and unauthorized resources return `404` to avoid leaking existence. All external input is
-validated at the boundary.
+validated at the boundary. Storage keys are project-scoped (`files/<projectId>/…`,
+`artifacts/<projectId>/…`) so shared and derived objects — including content-addressed ones — never
+cross the tenant boundary (see #13, #25).
 
 **Where** — `auth-middleware.ts`, per-module middlewares, route schemas, CORS, storage credentials.
 
@@ -904,3 +915,116 @@ _`apps/api/src/modules/deliverables/worker.ts:55-67`; token written at
 **Why it matters** — BullMQ's `lockDuration` only guards job ownership; it says nothing about newer data
 superseding the run. The optimistic token check closes that write-time race without holding a DB row lock
 across the LLM call.
+
+---
+
+## 25. Content-addressed storage with reference-aware deletion
+
+**Concept** — Uploaded bytes are keyed by a SHA-256 of their content (`files/<projectId>/<hash>`),
+so identical uploads within a project resolve to one S3 object instead of separate copies. Because
+several rows can point at one object, deletes are reference-aware: the bytes are only removed once
+no chat attachment or knowledge source still references the key, and a row's new key is persisted
+before the old copy is dropped.
+
+**Where** — `apps/api/src/storage-keys.ts` (hashing, relocation, shared-bytes reuse, refcounted
+discard) and `apps/api/src/storage-references.ts` (which keys are still referenced).
+
+**Maps to** — Extends #13 (object storage offload); relocation is idempotent via #7, and the delete
+path carries the best-effort concern from #17. Concurrent reuse and deletion are serialized by the
+distributed lock in #26.
+
+**Example** — The same 2 MB PDF is uploaded to a chat and added as a knowledge source. Both hash to
+one key, so the second upload finds the object via `getObjectSize` and skips writing. Later, deleting
+the chat removes its attachment rows but keeps the object, because the knowledge source still
+references it; only a genuinely orphaned object is discarded.
+
+**Code**
+
+```ts
+// apps/api/src/storage-keys.ts
+export function contentStorageKey({ projectId, hash }) {
+  return `files/${projectId}/${hash}`; // project-scoped: shared bytes never cross tenants
+}
+
+// reuseSharedBytes: hash the bytes, persist the canonical key, then drop the old per-upload copy
+const canonical = contentStorageKey({ projectId, hash: contentHash(body) });
+await persistKey(canonical);
+await discardUnreferencedObjects({ db, keys: [storageKey] });
+```
+
+_`apps/api/src/storage-keys.ts:21-29,238-279`; reference check in
+`apps/api/src/storage-references.ts:10-44`; callers in
+`ai/attachments/service.ts:134-140` and `knowledge/service.ts:304-319`._
+
+**Why it matters** — Sharing one object across owners saves storage but makes per-owner deletion
+dangerous: deleting it for one row would corrupt another, and skipping deletion leaks orphans.
+Content-addressing plus a reference check keeps both the cost saving and correctness.
+
+---
+
+## 26. Distributed locking for check-then-act on shared external state
+
+**Concept** — Sometimes two operations on the same file must not overlap. One points a row at a
+shared S3 object (reusing it); the other checks "does anything still use this object?" and then
+deletes it. The database can't wrap the S3 delete in a transaction, so we put a short-lived lock on
+that file's key. While one side holds the lock the other waits, so the "is it used?" check can be
+trusted.
+
+**Where** — `apps/api/src/storage-keys.ts` (`withStorageKeyLock`, `reuseSharedBytes`,
+`discardUnreferencedObjects`); used by the knowledge, attachments, and conversations modules.
+
+**Maps to** — Protects #25; compares with #5 (row locks), #9 (job locks), and #24 (version checks) —
+the same "don't let two writers overlap" goal, just with the lock kept in a different place.
+
+**Example** — A user deletes the last knowledge source that uses `files/p/hash` while another uploads
+the same file into a chat. With the lock: if the delete goes first, the upload finds the object gone
+and writes it again; if the upload goes first, the delete sees the new row and keeps the file.
+Without the lock, the upload could trust a file the delete then removes.
+
+**Coverage note — the three options we compared.**
+
+- **A. Postgres advisory lock (`pg_advisory_xact_lock`)** held during the S3 calls. Correct and no
+  new dependency, but the lock ties up a database connection for the whole S3 wait, so many deletes
+  at once (e.g. a chat with many attachments) can exhaust the connection pool.
+- **B. Redis lock (chosen)** — a `SET … NX PX` key that is released safely. Same protection, but no
+  database connection is held during S3. The lock's TTL is renewed every ~10s while the work runs
+  (capped at 2 minutes), so a slow call can't outlive the lock. Costs: you may only release or renew
+  a lock you still own (token check), and this path now depends on Redis — if Redis is down, deletes
+  are skipped and files are left behind, which is safer than deleting something still in use. The gap
+  can only reopen if an operation gets stuck past the 2-minute cap: renewal stops, the lock expires
+  about 30s later, and the delete is then unguarded. For example: a delete decides "nothing uses this
+  file" at t=0 but is still waiting on S3 at t=30, when its lock expires; an upload then takes the
+  now-free lock, sees the file still there (the delete hasn't finished), and saves a row pointing at
+  it; the delete finally finishes at t=35 and removes the file, so that row now points at a file that
+  is gone. With renewal, this needs a >2-minute hung operation, not just a slow one.
+- **C. Deferred cleanup** — queue a delayed job that re-checks usage before deleting. No lock and no
+  held connection, and it repairs itself (a later upload re-creates a missing file). But deletes
+  happen later, files linger for a while, a lost job leaves a file behind forever, and there is still
+  a tiny gap between the check and the delete unless the job also locks.
+
+**Why B** — deletes stay immediate and correct, no database connection is parked during S3, and there
+is no queue or cleanup delay. Its only new risk (lock expiry/release) is covered by TTL renewal up to
+a 2-minute cap and a release that only removes the lock it still owns.
+
+**Code**
+
+```ts
+// apps/api/src/storage-keys.ts
+await withStorageKeyLock(canonical, async () => {
+  if ((await getObjectSize(canonical)) === null) await putObject(canonical, body, mimeType);
+  await persistKey(canonical); // reference is written while the lock is held
+});
+
+await withStorageKeyLock(key, async () => {
+  const referenced = await referencedStorageKeys({ db, keys: [key] });
+  if (!referenced.has(key)) await discardObject(key); // check + delete under the same lock
+});
+```
+
+_`apps/api/src/storage-keys.ts:124-191` (lock helper), `:209-231` and `:238-279` (the two critical
+sections)._
+
+**Why it matters** — When two steps touch both the database and an outside store, you must choose
+where the lock lives, and each choice moves a cost: a held database connection (DB lock), lock
+lifetime plus a Redis dependency (Redis lock), or slower cleanup plus jobs that can be lost (deferred
+cleanup). The design decision is picking the cost you can live with.

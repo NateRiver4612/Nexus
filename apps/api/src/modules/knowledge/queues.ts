@@ -2,14 +2,12 @@ import { type JobsOptions } from 'bullmq';
 import { getQueue } from '../../lib/getQueue';
 
 export type KnowledgeProcessJob = { sourceId: string };
-export type KnowledgeRemoveJob = { storageKey: string };
 
 export const KNOWLEDGE_QUEUE = 'knowledge';
 export const KNOWLEDGE_QUEUE_PROCESS = 'knowledge-process';
-export const KNOWLEDGE_QUEUE_REMOVE = 'knowledge-remove';
 
 export function getKnowledgeQueue() {
-  return getQueue<KnowledgeProcessJob | KnowledgeRemoveJob>(KNOWLEDGE_QUEUE);
+  return getQueue<KnowledgeProcessJob>(KNOWLEDGE_QUEUE);
 }
 
 /** Enqueue the ingestion job keyed on the source so re-submits don't double-process. */
@@ -20,7 +18,7 @@ export async function enqueueKnowledge({
   options,
 }: {
   name: string;
-  data: KnowledgeProcessJob | KnowledgeRemoveJob;
+  data: KnowledgeProcessJob;
   jobId: string;
   options?: JobsOptions;
 }) {
