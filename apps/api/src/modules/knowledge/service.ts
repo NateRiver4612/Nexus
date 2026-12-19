@@ -1,13 +1,19 @@
+import { randomUUID } from 'node:crypto';
+
 import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
-import { referencedStorageKeys } from '../../storage-references';
+import {
+  discardUnreferencedObjects,
+  reuseSharedBytes,
+  withStorageKeyLock,
+} from '../../storage-keys';
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { env } from '../../env';
 import { getOpenAIProvider } from '../ai/providers';
 import { chunkText } from './chunk';
-import { extractSourceText } from './extract';
+import { extractAudioFromBuffer, extractFromBuffer, extractSourceText } from './extract';
 import { extractFromYoutube } from './youtube';
 import { KnowledgeRepository, type SourceRow } from './repository';
 import type { Db } from '@nexus/db';
@@ -18,7 +24,7 @@ import type {
   KnowledgeSourceType,
 } from '@nexus/types';
 import { mapInputToRow, publishStatus, sanitizeExtractedText, toSourceView } from './helpers';
-import { enqueueKnowledge, KNOWLEDGE_QUEUE_PROCESS, KNOWLEDGE_QUEUE_REMOVE } from './queues';
+import { enqueueKnowledge, KNOWLEDGE_QUEUE_PROCESS } from './queues';
 import {
   getThumbnailUrl as presignThumbnailUrl,
   isThumbnailableMime,
@@ -71,8 +77,8 @@ export function KnowledgeService(db: Db) {
     const created: KnowledgeSourceType[] = [];
 
     for (const item of input.inputs) {
-      // Knowledge storage keys are filename-based, so a re-upload reuses the key; drop the
-      // previous document's cached PDF preview before the new bytes are processed.
+      // A retried submission can reuse the uploaded key, so drop any cached PDF preview from a
+      // previous processing run before the bytes are ingested again.
       if ((item.sourceType === 'file' || item.sourceType === 'audio') && item.storageKey) {
         await deletePdfPreview(item.storageKey);
       }
@@ -103,19 +109,27 @@ export function KnowledgeService(db: Db) {
     const created: KnowledgeSourceType[] = [];
 
     for (const attachment of attachments) {
-      const rows = await repository.insertSource({
-        projectId,
-        sourceType: attachment.mimeType.startsWith('audio/') ? 'audio' : 'file',
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        sizeBytes: attachment.size,
-        storageKey: attachment.storageKey,
-        content: attachment.extractedText,
-        status: 'pending',
-        createdBy: userId,
-      });
+      // This row points at an already-content-addressed key, so serialize the insert with any
+      // concurrent delete of the same bytes. Uploads must not be dropped, so run without the lock
+      // if it can't be acquired.
+      const { value: rows } = await withStorageKeyLock(
+        attachment.storageKey,
+        () =>
+          repository.insertSource({
+            projectId,
+            sourceType: attachment.mimeType.startsWith('audio/') ? 'audio' : 'file',
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.size,
+            storageKey: attachment.storageKey,
+            content: attachment.extractedText,
+            status: 'pending',
+            createdBy: userId,
+          }),
+        { requireLock: false },
+      );
 
-      created.push(...(await enqueueForIngestion(rows)));
+      created.push(...(await enqueueForIngestion(rows ?? [])));
     }
 
     return created;
@@ -130,20 +144,10 @@ export function KnowledgeService(db: Db) {
     const deleted = await repository.deleteSource(sourceId, projectId);
     if (!deleted) return null;
 
-    const storageKey = deleted.storageKey;
-    if (storageKey) {
-      // The bytes can be shared with a chat attachment or another source, so remove the object
-      // only once nothing else still points at it.
-      const referenced = await referencedStorageKeys({ db, keys: [storageKey] });
-      if (!referenced.has(storageKey)) {
-        await enqueueKnowledge({
-          name: KNOWLEDGE_QUEUE_REMOVE,
-          jobId: `ingest-${sourceId}-cleanup`,
-          data: {
-            storageKey,
-          },
-        });
-      }
+    // The bytes can be shared with a chat attachment or another source, so remove the object
+    // inline, and only once nothing else still points at it.
+    if (deleted.storageKey) {
+      await discardUnreferencedObjects({ db, keys: [deleted.storageKey] });
     }
 
     return toSourceView(deleted);
@@ -160,29 +164,18 @@ export function KnowledgeService(db: Db) {
     const storageKeys = deleted
       .map((row) => row.storageKey)
       .filter((key): key is string => key !== null);
-    const referenced = await referencedStorageKeys({ db, keys: storageKeys });
-    const queued = new Set<string>();
-
-    for (const row of deleted) {
-      if (!row.storageKey || referenced.has(row.storageKey) || queued.has(row.storageKey)) continue;
-
-      queued.add(row.storageKey);
-      await enqueueKnowledge({
-        name: KNOWLEDGE_QUEUE_REMOVE,
-        jobId: `ingest-${row.id}-cleanup`,
-        data: {
-          storageKey: row.storageKey,
-        },
-      });
-    }
+    await discardUnreferencedObjects({ db, keys: storageKeys });
 
     return deleted.map(toSourceView);
   }
 
-  async function getUploadUrl(
-    input: CreateUploadUrlInputType,
-  ): Promise<CreateUploadUrlResponseType> {
-    const key = `knowledge/${input.name}`;
+  async function getUploadUrl({
+    projectId,
+    ...input
+  }: CreateUploadUrlInputType & { projectId: string }): Promise<CreateUploadUrlResponseType> {
+    // Namespace by project and a random id: filename-only keys let two uploads of the same
+    // name collide and overwrite each other's bytes.
+    const key = `knowledge/${projectId}/${randomUUID()}`;
     const { url, bucket } = await presignPutUrl(key, input.mimeType);
     return { url, key, bucket };
   }
@@ -295,17 +288,6 @@ export function KnowledgeService(db: Db) {
     const source = await repository.getSourceById(sourceId);
     if (!source) throw new Error('source not found');
 
-    // Best-effort: a thumbnail is a nice-to-have and must never fail ingestion.
-    if (source.storageKey && isThumbnailableMime(source.mimeType)) {
-      await enqueueThumbnail({
-        storageKey: source.storageKey,
-        mimeType: source.mimeType ?? '',
-        name: source.name,
-      }).catch((error) => {
-        console.warn(`[knowledge] could not enqueue thumbnail for ${source.id}`, error);
-      });
-    }
-
     await repository.updateSource(sourceId, { status: 'processing', errorMessage: null });
     // Publish path: `publishStatus` writes to Redis channel `knowledge:${projectId}`, which
     // the SSE route `GET /:projectId/sources/events` (routes/index.ts) subscribes to and
@@ -313,6 +295,39 @@ export function KnowledgeService(db: Db) {
     await publishStatus(source.projectId, sourceId, 'processing');
 
     try {
+      // Direct uploads land under a random key. Hash the bytes while we have them and move the
+      // object to the project's content-addressed key, so identical files share one object.
+      // Chat-promoted sources already carry a `files/...` key, so this only touches real uploads.
+      let stored: { body: Buffer; contentType: string } | null = null;
+      const originalKey = source.storageKey;
+      if (
+        originalKey &&
+        (source.sourceType === 'file' || source.sourceType === 'audio') &&
+        !originalKey.startsWith(`files/${source.projectId}/`)
+      ) {
+        const { body, contentType, storageKey } = await reuseSharedBytes({
+          db,
+          projectId: source.projectId,
+          storageKey: originalKey,
+          mimeType: source.mimeType,
+          persistKey: (key) => repository.updateSource(sourceId, { storageKey: key }),
+        });
+        stored = { body, contentType };
+        source.storageKey = storageKey;
+      }
+
+      // Best-effort: a thumbnail is a nice-to-have and must never fail ingestion. Enqueued after
+      // any relocation so it works from the final storage key.
+      if (source.storageKey && isThumbnailableMime(source.mimeType)) {
+        await enqueueThumbnail({
+          storageKey: source.storageKey,
+          mimeType: source.mimeType ?? '',
+          name: source.name,
+        }).catch((error) => {
+          console.warn(`[knowledge] could not enqueue thumbnail for ${source.id}`, error);
+        });
+      }
+
       // YouTube: fetch transcript + title together; the title becomes the
       // source name once ingestion succeeds.
       const youtube =
@@ -325,7 +340,27 @@ export function KnowledgeService(db: Db) {
           ? source.content
           : null;
 
-      const rawText = seededText ?? (youtube ? youtube.content : await extractSourceText(source));
+      // Reuse the bytes fetched for relocation instead of reading the object a second time.
+      let rawText: string;
+      if (seededText) {
+        rawText = seededText;
+      } else if (youtube) {
+        rawText = youtube.content;
+      } else if (stored) {
+        rawText =
+          source.sourceType === 'audio'
+            ? await extractAudioFromBuffer({
+                body: stored.body,
+                name: source.name,
+                mimeType: source.mimeType ?? stored.contentType,
+              })
+            : await extractFromBuffer({
+                body: stored.body,
+                mime: source.mimeType ?? stored.contentType,
+              });
+      } else {
+        rawText = await extractSourceText(source);
+      }
       const updatedName = youtube && youtube.title !== 'Untitled' ? youtube.title : undefined;
 
       const text = sanitizeExtractedText(rawText);

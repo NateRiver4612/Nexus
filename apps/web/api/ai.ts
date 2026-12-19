@@ -31,7 +31,7 @@ import { parseSSE } from '@/lib/Sse';
 
 export async function getAiSuggestions(projectId: string): Promise<AiSuggestionListType> {
   return (await handleResponse(
-    await apiClient.api.v1.ai.suggestions[':projectId'].$get({ param: { projectId } }),
+    await apiClient.api.v1.projects[':projectId'].suggestions.$get({ param: { projectId } }),
   )) as AiSuggestionListType;
 }
 
@@ -40,7 +40,7 @@ export async function createAiSuggestion(
   input: CreateAiSuggestionInputType,
 ): Promise<AiSuggestionType> {
   return (await handleResponse(
-    await apiClient.api.v1.ai.suggestions[':projectId'].$post({
+    await apiClient.api.v1.projects[':projectId'].suggestions.$post({
       param: { projectId },
       json: input,
     }),
@@ -75,7 +75,7 @@ export async function getAiRun(id: string): Promise<AiRunType> {
 
 export async function getConversations(projectId: string): Promise<ConversationListType> {
   return (await handleResponse(
-    await apiClient.api.v1.ai.conversations[':projectId'].$get({ param: { projectId } }),
+    await apiClient.api.v1.projects[':projectId'].conversations.$get({ param: { projectId } }),
   )) as ConversationListType;
 }
 
@@ -84,7 +84,7 @@ export async function createConversation(
   input: CreateConversationInputType,
 ): Promise<ConversationType> {
   return (await handleResponse(
-    await apiClient.api.v1.ai.conversations[':projectId'].$post({
+    await apiClient.api.v1.projects[':projectId'].conversations.$post({
       param: { projectId },
       json: input,
     }),

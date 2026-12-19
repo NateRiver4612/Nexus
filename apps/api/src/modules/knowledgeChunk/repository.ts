@@ -1,5 +1,5 @@
 import { knowledgeSourceChunks, type Db } from '@nexus/db';
-import { cosineDistance, eq, and, isNotNull, gt, sql, desc } from 'drizzle-orm';
+import { cosineDistance, eq, and, isNotNull, gt, sql, asc } from 'drizzle-orm';
 
 export const KnowledgeChunkRepository = (db: Db) => ({
   search({
@@ -11,7 +11,10 @@ export const KnowledgeChunkRepository = (db: Db) => ({
     queryEmbedding: number[];
     limit: number;
   }) {
-    const similarity = sql<number>`1 - (${cosineDistance(knowledgeSourceChunks.embedding, queryEmbedding)})`;
+    // pgvector only uses the HNSW index when ordering by the raw distance operator ascending,
+    // not by `1 - distance` descending, so keep `distance` for the ORDER BY.
+    const distance = cosineDistance(knowledgeSourceChunks.embedding, queryEmbedding);
+    const similarity = sql<number>`1 - (${distance})`;
 
     return db
       .select({
@@ -28,7 +31,7 @@ export const KnowledgeChunkRepository = (db: Db) => ({
           isNotNull(knowledgeSourceChunks.embedding),
         ),
       )
-      .orderBy(desc(similarity))
+      .orderBy(asc(distance))
       .limit(limit);
   },
 
@@ -54,7 +57,9 @@ export const KnowledgeChunkRepository = (db: Db) => ({
     queryEmbedding: number[];
     limit: number;
   }) {
-    const similarity = sql<number>`1 - (${cosineDistance(knowledgeSourceChunks.embedding, queryEmbedding)})`;
+    // Same raw-ascending distance ordering as `search` so this also uses the HNSW index.
+    const distance = cosineDistance(knowledgeSourceChunks.embedding, queryEmbedding);
+    const similarity = sql<number>`1 - (${distance})`;
 
     return db
       .select({
@@ -71,7 +76,7 @@ export const KnowledgeChunkRepository = (db: Db) => ({
           isNotNull(knowledgeSourceChunks.embedding),
         ),
       )
-      .orderBy(desc(similarity))
+      .orderBy(asc(distance))
       .limit(limit);
   },
 });

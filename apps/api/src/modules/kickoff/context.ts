@@ -125,9 +125,7 @@ async function searchWithFloorAndFill(
 }
 
 /** The retrieval query for a kickoff: the project's own name/description/goal text. */
-export function buildKnowledgeQuery(
-  stepData: Pick<OnboardingDataType, 'step1' | 'step2'>,
-): string {
+export function buildKnowledgeQuery(stepData: Pick<OnboardingDataType, 'step1' | 'step2'>): string {
   const { step1, step2 } = stepData;
   return [step1?.name, step1?.description, step2?.context].filter(Boolean).join('. ');
 }

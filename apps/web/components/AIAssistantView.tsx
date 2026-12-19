@@ -46,7 +46,9 @@ export function AssistantView({ projectId }: { projectId: string }) {
 
   const requested = searchParams.get('c');
   // Task chats live in the task workbench, so the project Assistant only sees project-level chats.
-  const projectConversations = conversations?.filter((conversation) => conversation.taskId === null);
+  const projectConversations = conversations?.filter(
+    (conversation) => conversation.taskId === null,
+  );
   // The list is newest-activity first, so the default is the most recent thread. A `?c=` that
   // isn't in this project's list falls back to the same default instead of showing a 404.
   const selectedId =

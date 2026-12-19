@@ -2,33 +2,17 @@ import { Worker } from 'bullmq';
 
 import { getDb } from '@nexus/db';
 import { getRedis } from '../../redis';
-import { deleteObject } from '../../storage';
-import { deleteThumbnail } from '../../thumbnails';
-import { deletePdfPreview } from '../../documents/preview';
 import { KnowledgeService } from './service';
-import {
-  KNOWLEDGE_QUEUE,
-  KNOWLEDGE_QUEUE_PROCESS,
-  KNOWLEDGE_QUEUE_REMOVE,
-  type KnowledgeProcessJob,
-  type KnowledgeRemoveJob,
-} from './queues';
+import { KNOWLEDGE_QUEUE, KNOWLEDGE_QUEUE_PROCESS, type KnowledgeProcessJob } from './queues';
 import { onComplete, onFailed } from '../../startWorkers';
 
 const KnowledgeWorker = () => {
   const knowledgeService = KnowledgeService(getDb());
 
-  const knowledgeWorker = new Worker<KnowledgeProcessJob | KnowledgeRemoveJob>(
+  const knowledgeWorker = new Worker<KnowledgeProcessJob>(
     KNOWLEDGE_QUEUE,
     async (job) => {
       switch (job.name) {
-        case KNOWLEDGE_QUEUE_REMOVE:
-          const { storageKey } = job.data as KnowledgeRemoveJob;
-          console.log(`[worker] knowledge-remove ${job.id} key=${storageKey}`);
-          await deleteObject(storageKey);
-          await deleteThumbnail(storageKey);
-          await deletePdfPreview(storageKey);
-          return;
         case KNOWLEDGE_QUEUE_PROCESS: {
           const { sourceId } = job.data as KnowledgeProcessJob;
           const maxAttempts = job.opts.attempts ?? 1;

@@ -1,6 +1,6 @@
 import { UnrecoverableError } from 'bullmq';
 
-import { getObject } from '../../storage';
+import { fetchStoredObject } from '../../storage';
 import { env } from '../../env';
 import { TRANSIENT_URL_FAILURE, withUnrecoverable } from '../../queue-errors';
 import { getOpenAIProvider, getTavilyProvider } from '../ai/providers';
@@ -17,22 +17,6 @@ export type ExtractableSource = {
   storageKey?: string | null;
   content?: string | null;
 };
-
-/** Loads an uploaded object from storage, failing fast when it no longer exists. */
-export async function fetchStoredObject(storageKey: string) {
-  // A missing object won't appear on retry; other S3 errors (network, 5xx) are worth retrying.
-  return withUnrecoverable({
-    promise: getObject(storageKey),
-    isUnrecoverable: (error) => {
-      const { name, $metadata } = error as {
-        name?: string;
-        $metadata?: { httpStatusCode?: number };
-      };
-      return name === 'NoSuchKey' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
-    },
-    message: 'The uploaded file could not be found.',
-  });
-}
 
 /** Extract clean text from a source, dispatching on `sourceType`. */
 export async function extractSourceText(source: ExtractableSource): Promise<string> {

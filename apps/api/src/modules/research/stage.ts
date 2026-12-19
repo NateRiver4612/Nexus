@@ -24,7 +24,7 @@ import { isRetryableResearchError } from './retry';
 
 const POLL_INTERVAL_MS = 5_000;
 /** How long a user may wait for research before it is abandoned. */
-const RESEARCH_TIMEOUT_MS = 4 * 60 * 1000;
+const RESEARCH_TIMEOUT_MS = 3 * 60 * 1000;
 /** Consecutive poll errors tolerated before giving up. */
 const MAX_TRANSIENT_FAILURES = 3;
 /** Whole-run budget for transient provider failures; each attempt resumes the same row. */
