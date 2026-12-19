@@ -35,12 +35,12 @@ export function useTaskConversations({ projectId, taskId }: UseTaskConversations
   }, [projectId]);
 
   const activeId =
-    (taskConversations.some((conversation) => conversation.id === selectedId) ? selectedId : null) ??
+    (taskConversations.some((conversation) => conversation.id === selectedId)
+      ? selectedId
+      : null) ??
     taskConversations[0]?.id ??
     null;
-  const activeTitle = taskConversations.find(
-    (conversation) => conversation.id === activeId,
-  )?.title;
+  const activeTitle = taskConversations.find((conversation) => conversation.id === activeId)?.title;
 
   const selectChat = (id: string) => setSelectedId(id);
 

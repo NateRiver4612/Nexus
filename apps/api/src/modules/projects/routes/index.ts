@@ -1,5 +1,9 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 
+import { createAiSuggestionRoute } from '../../ai/routes/createAiSuggestion';
+import { createConversationRoute } from '../../ai/routes/createConversation';
+import { getAiSuggestionsRoute } from '../../ai/routes/getAiSuggestions';
+import { getConversationsRoute } from '../../ai/routes/getConversations';
 import { assignDeliverablesRoute } from './assignDeliverables';
 import { completeProjectOnboardingRoute } from './completeOnboarding';
 import { createProjectRoute } from './createProject';
@@ -67,6 +71,10 @@ export function projectRoutes() {
     { route: startProjectResearchRoute.route, handler: startProjectResearchRoute.handler },
     { route: getActiveResearchRoute.route, handler: getActiveResearchRoute.handler },
     { route: removeResearchSourceRoute.route, handler: removeResearchSourceRoute.handler },
+    { route: getAiSuggestionsRoute.route, handler: getAiSuggestionsRoute.handler },
+    { route: createAiSuggestionRoute.route, handler: createAiSuggestionRoute.handler },
+    { route: getConversationsRoute.route, handler: getConversationsRoute.handler },
+    { route: createConversationRoute.route, handler: createConversationRoute.handler },
     {
       route: updateProjectMilestonePositionsRoute.route,
       handler: updateProjectMilestonePositionsRoute.handler,

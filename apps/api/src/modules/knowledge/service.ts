@@ -3,7 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { UnrecoverableError } from 'bullmq';
 
 import { getObject, presignGetUrl, presignPutUrl } from '../../storage';
-import { discardUnreferencedObjects, reuseSharedBytes, withStorageKeyLock } from '../../storage-keys';
+import {
+  discardUnreferencedObjects,
+  reuseSharedBytes,
+  withStorageKeyLock,
+} from '../../storage-keys';
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { env } from '../../env';

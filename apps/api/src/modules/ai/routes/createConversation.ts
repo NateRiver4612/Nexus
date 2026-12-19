@@ -9,12 +9,14 @@ import {
 import { getDb } from '@nexus/db';
 
 import { getUser } from '../../../auth-middleware';
+import { requireProjectAccess } from '../../projects/middlewares';
 import { ConversationService } from '../conversations/service';
 
 export const createConversationRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'post',
-    path: '/conversations/{projectId}',
+    path: '/:projectId/conversations',
+    middleware: [requireProjectAccess],
     request: {
       params: projectIdParamsSchema,
       body: {

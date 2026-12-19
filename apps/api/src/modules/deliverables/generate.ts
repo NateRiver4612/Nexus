@@ -3,10 +3,7 @@ import { deliverableKinds, deliverableSuggestionsSchema } from '@nexus/zod-schem
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 
 import type { KnowledgeChunkGroup } from '../kickoff/context';
-import {
-  attemptToolCallWithRetry,
-  type AttemptToolCallFailure,
-} from '../ai/generate/toolCall';
+import { attemptToolCallWithRetry, type AttemptToolCallFailure } from '../ai/generate/toolCall';
 import {
   buildDeliverableSuggestionSystemPrompt,
   buildDeliverableSuggestionUserPrompt,
