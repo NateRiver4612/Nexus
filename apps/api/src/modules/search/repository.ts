@@ -1,3 +1,199 @@
-export function SearchRepository() {
-  // TODO: full-text + vector search queries via @nexus/db
-}
+import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+
+import {
+  artifacts,
+  conversations,
+  knowledgeSources,
+  milestones,
+  projects,
+  tasks,
+  workspaceMembers,
+  type Db,
+} from '@nexus/db';
+import type { SearchResultType } from '@nexus/types';
+
+const SEARCH_LIMIT = 8;
+
+/** One raw hit per entity; `updatedAt` is kept for cross-type recency ordering. */
+export type SearchHit = {
+  type: SearchResultType['type'];
+  id: string;
+  title: string;
+  snippet: string | null;
+  projectId: string;
+  projectName: string;
+  /** For chats, the task the conversation belongs to; null otherwise. */
+  taskId: string | null;
+  updatedAt: Date;
+};
+
+export type SearchScope =
+  | { kind: 'workspace'; workspaceId: string; userId: string }
+  | { kind: 'project'; projectId: string; userId: string };
+
+export const SearchRepository = (db: Db) => {
+  // Terms are user input, so escape LIKE wildcards to keep `%`/`_` literal.
+  const pattern = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+
+  const scopeCondition = (scope: SearchScope) =>
+    scope.kind === 'workspace'
+      ? and(
+          eq(projects.workspaceId, scope.workspaceId),
+          eq(projects.status, 'active'),
+          isNull(projects.deletedAt),
+        )
+      : eq(projects.id, scope.projectId);
+
+  return {
+    async findWorkspaceForUser(userId: string) {
+      const rows = await db
+        .select({ workspaceId: workspaceMembers.workspaceId })
+        .from(workspaceMembers)
+        .where(eq(workspaceMembers.userId, userId))
+        .limit(1);
+      return rows[0]?.workspaceId ?? null;
+    },
+
+    async projects(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const term = pattern(q);
+      const rows = await db
+        .select({
+          id: projects.id,
+          title: projects.name,
+          snippet: sql<string | null>`left(${projects.description}, 180)`,
+          projectId: projects.id,
+          projectName: projects.name,
+          updatedAt: projects.updatedAt,
+        })
+        .from(projects)
+        .where(
+          and(
+            scopeCondition(scope),
+            or(ilike(projects.name, term), ilike(projects.description, term)),
+          ),
+        )
+        .orderBy(desc(projects.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({ ...row, type: 'project' as const, taskId: null }));
+    },
+
+    async artifacts(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const rows = await db
+        .select({
+          id: artifacts.id,
+          title: artifacts.name,
+          projectId: artifacts.projectId,
+          projectName: projects.name,
+          updatedAt: artifacts.updatedAt,
+        })
+        .from(artifacts)
+        .innerJoin(projects, eq(projects.id, artifacts.projectId))
+        .where(and(scopeCondition(scope), ilike(artifacts.name, pattern(q))))
+        .orderBy(desc(artifacts.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({
+        ...row,
+        snippet: null,
+        type: 'artifact' as const,
+        taskId: null,
+      }));
+    },
+
+    async chats(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const rows = await db
+        .select({
+          id: conversations.id,
+          title: conversations.title,
+          projectId: conversations.projectId,
+          projectName: projects.name,
+          taskId: conversations.taskId,
+          updatedAt: conversations.updatedAt,
+        })
+        .from(conversations)
+        .innerJoin(projects, eq(projects.id, conversations.projectId))
+        .where(
+          and(
+            scopeCondition(scope),
+            eq(conversations.userId, scope.userId),
+            ilike(conversations.title, pattern(q)),
+          ),
+        )
+        .orderBy(desc(conversations.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({ ...row, snippet: null, type: 'chat' as const }));
+    },
+
+    async tasks(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const term = pattern(q);
+      const rows = await db
+        .select({
+          id: tasks.id,
+          title: tasks.title,
+          snippet: sql<string | null>`left(${tasks.description}, 180)`,
+          projectId: tasks.projectId,
+          projectName: projects.name,
+          updatedAt: tasks.updatedAt,
+        })
+        .from(tasks)
+        .innerJoin(projects, eq(projects.id, tasks.projectId))
+        .where(
+          and(scopeCondition(scope), or(ilike(tasks.title, term), ilike(tasks.description, term))),
+        )
+        .orderBy(desc(tasks.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({ ...row, type: 'task' as const, taskId: null }));
+    },
+
+    async milestones(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const term = pattern(q);
+      const rows = await db
+        .select({
+          id: milestones.id,
+          title: milestones.title,
+          snippet: sql<string | null>`left(${milestones.description}, 180)`,
+          projectId: milestones.projectId,
+          projectName: projects.name,
+          updatedAt: milestones.updatedAt,
+        })
+        .from(milestones)
+        .innerJoin(projects, eq(projects.id, milestones.projectId))
+        .where(
+          and(
+            scopeCondition(scope),
+            or(ilike(milestones.title, term), ilike(milestones.description, term)),
+          ),
+        )
+        .orderBy(desc(milestones.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({ ...row, type: 'milestone' as const, taskId: null }));
+    },
+
+    async knowledge(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const rows = await db
+        .select({
+          id: knowledgeSources.id,
+          title: knowledgeSources.name,
+          projectId: knowledgeSources.projectId,
+          projectName: projects.name,
+          updatedAt: knowledgeSources.updatedAt,
+        })
+        .from(knowledgeSources)
+        .innerJoin(projects, eq(projects.id, knowledgeSources.projectId))
+        .where(and(scopeCondition(scope), ilike(knowledgeSources.name, pattern(q))))
+        .orderBy(desc(knowledgeSources.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({
+        ...row,
+        snippet: null,
+        type: 'knowledge' as const,
+        taskId: null,
+      }));
+    },
+  };
+};

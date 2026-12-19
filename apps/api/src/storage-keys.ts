@@ -218,10 +218,18 @@ export async function discardUnreferencedObjects({
 
   await Promise.all(
     unique.map(async (key) => {
-      const { acquired } = await withStorageKeyLock(key, async () => {
-        const referenced = await referencedStorageKeys({ db, keys: [key] });
-        if (!referenced.has(key)) await discardObject(key);
-      });
+      const { acquired } = await withStorageKeyLock(
+        key,
+        async () => {
+          const referenced = await referencedStorageKeys({ db, keys: [key] });
+          if (!referenced.has(key)) await discardObject(key);
+        },
+        {
+          // If requireLock is true (default), then if we can't acquire the lock we return {acquired: false} withought running the async function.
+          // This is safer than deleting while another
+          requireLock: true,
+        },
+      );
       if (!acquired) {
         // Prefer leaking the object over deleting bytes a concurrent reuse just started using.
         console.warn(`[storage] skipped cleanup for ${key}: could not acquire lock`);

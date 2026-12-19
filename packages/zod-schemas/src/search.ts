@@ -2,19 +2,37 @@ import { z } from '@hono/zod-openapi';
 
 import { idSchema } from './common';
 
+/** Every searchable entity. `chat` is a conversation, `knowledge` a source. */
+export const searchResultTypeSchema = z.enum([
+  'project',
+  'artifact',
+  'chat',
+  'task',
+  'milestone',
+  'knowledge',
+]);
+
 export const searchResultSchema = z
   .object({
-    type: z.enum(['project', 'planner', 'artifact', 'knowledge']),
-    id: z.uuid(),
+    type: searchResultTypeSchema,
+    id: idSchema,
     title: z.string(),
     snippet: z.string().nullable(),
+    // Context for global results. For a project row this is its own id/name.
+    projectId: idSchema.nullable(),
+    projectName: z.string().nullable(),
+    // For chats, the task the conversation belongs to; null for every other type.
+    taskId: idSchema.nullable(),
   })
   .openapi('SearchResult');
 
 export const searchResultsSchema = z.array(searchResultSchema).openapi('SearchResults');
 
+export const searchTypesSchema = z.array(searchResultTypeSchema);
+
 export const searchQuerySchema = z.object({
   q: z.string().min(1).max(200),
   projectId: idSchema.optional(),
-  types: z.array(z.enum(['project', 'planner', 'artifact', 'knowledge'])).default([]),
+  // An empty list means "every type"; the server decides the meaningful default.
+  types: searchTypesSchema.default([]),
 });

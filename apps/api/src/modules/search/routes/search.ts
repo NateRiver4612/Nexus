@@ -1,8 +1,11 @@
 import { createRoute, defineOpenAPIRoute } from '@hono/zod-openapi';
+import { getDb } from '@nexus/db';
 
 import { errorResponseSchema, searchQuerySchema, searchResultsSchema } from '@nexus/zod-schemas';
 
+import { getUser } from '../../../auth-middleware';
 import { bearerSecurity } from '../../../openapi';
+import { SearchService } from '../service';
 
 export const searchRoute = defineOpenAPIRoute({
   route: createRoute({
@@ -27,5 +30,12 @@ export const searchRoute = defineOpenAPIRoute({
       },
     },
   }),
-  handler: (c) => c.json([], 200),
+  handler: async (c) => {
+    const query = c.req.valid('query');
+    const user = getUser(c);
+
+    const results = await SearchService(getDb()).search({ userId: user.id, ...query });
+
+    return c.json(results, 200);
+  },
 });
