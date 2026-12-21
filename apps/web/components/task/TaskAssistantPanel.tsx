@@ -1,33 +1,46 @@
 'use client';
 
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { ConversationType } from '@nexus/types';
-import { Newspaper, Plus } from 'lucide-react';
+import { memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import type { ConversationType, SearchResultType } from '@nexus/types';
+import { Newspaper, Plus, Search } from 'lucide-react';
 
 import { ArtifactListPanel, ArtifactPanel } from '@/components/ArtifactPanel';
 import { ChatPanel } from '@/components/ChatPanel';
 import DeleteConfirmDialog from '@/components/DeleteConfirmDialog';
+import { SearchDialog, type SearchAction } from '@/components/search/SearchDialog';
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { ResizableGroup, ResizablePanel, ResizableSeparator } from '@/components/ui/resizable';
 import { useArtifactPanel } from '@/hooks/useArtifactPanel';
 import { useArtifactViewMode } from '@/hooks/useArtifactViewMode';
 import { useGetArtifacts } from '@/hooks/useArtifacts';
+import { useHotkey } from '@/hooks/useHotkey';
 import { useTaskConversations } from '@/hooks/useTaskConversations';
-import { toArtifactRefs } from '@/lib/artifact';
+import { findArtifactRef, toArtifactRefs } from '@/lib/artifact';
+import { searchResultHref } from '@/lib/search';
 
 import { TaskArtifactViewToggle } from './TaskArtifactViewToggle';
 import { TaskConversationSwitcher } from './TaskConversationSwitcher';
+import { TaskWorkbenchModeContext } from './TaskWorkbenchTabs';
 
 type TaskAssistantPanelProps = {
   projectId: string;
   /** Task the chat is opened from; its artifacts inherit this task and milestone. */
   taskId: string;
+  /** Deep-linked task chat to select when arriving from search. */
+  initialConversationId?: string;
   /** Rendered at the end of the conversation header (e.g. the workbench tabs). */
   headerEnd?: ReactNode;
 };
 
 /** Task-scoped AI chat embedded in the task workbench. */
-const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanelProps) => {
+const TaskAssistantPanel = ({
+  projectId,
+  taskId,
+  initialConversationId,
+  headerEnd,
+}: TaskAssistantPanelProps) => {
   const {
     conversations,
     isLoading,
@@ -40,7 +53,13 @@ const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanel
     renameChat,
     deleteChat,
     downloadChat,
-  } = useTaskConversations({ projectId, taskId });
+  } = useTaskConversations({ projectId, taskId, initialConversationId });
+
+  const router = useRouter();
+  const workbench = useContext(TaskWorkbenchModeContext);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useHotkey('mod+shift+k', () => setSearchOpen(true));
 
   const { is2xl, viewMode, chooseMode, effectiveMode } = useArtifactViewMode();
 
@@ -68,6 +87,34 @@ const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanel
     enabled: Boolean(activeId),
   });
   const artifacts = useMemo(() => toArtifactRefs(artifactRows ?? []), [artifactRows]);
+
+  // Search is project-wide, so an artifact result can live in any of the project's chats.
+  const { data: projectArtifacts } = useGetArtifacts({ projectId, enabled: searchOpen });
+
+  const handleSearchResult = (result: SearchResultType) => {
+    // This task's own chats select in place; other chats open wherever they live.
+    if (result.type === 'chat' && result.taskId === taskId) {
+      selectChat(result.id);
+      // The hotkey can open search while the note tab is showing; bring the chat forward.
+      workbench?.onSelect('assistant');
+      return;
+    }
+
+    if (result.type === 'artifact') {
+      const ref = findArtifactRef(projectArtifacts ?? [], result.id);
+      if (ref) {
+        openArtifact(ref);
+        return;
+      }
+    }
+
+    const href = searchResultHref(result);
+    if (href) router.push(href);
+  };
+
+  const handleSearchAction = (action: SearchAction) => {
+    if (action === 'new-chat') createChat();
+  };
 
   // The artifact panel is conversation-scoped; closing on thread change also prevents the
   // replace overlay from hiding a freshly created conversation.
@@ -149,6 +196,21 @@ const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanel
             <Plus className="size-3.5" aria-hidden="true" />
             New chat
           </Button>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="shrink-0"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Search this project"
+          >
+            <Search className="size-3.5" aria-hidden="true" />
+            <span className="hidden md:inline">Search</span>
+            <Kbd className="hidden h-5 rounded-control border border-border bg-surface-secondary px-1.5 text-[10px] font-bold text-muted-foreground lg:inline-flex">
+              ⌘⇧K
+            </Kbd>
+          </Button>
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
@@ -209,6 +271,15 @@ const TaskAssistantPanel = ({ projectId, taskId, headerEnd }: TaskAssistantPanel
           <div className="absolute inset-0 z-10 bg-card">{artifactsView}</div>
         )}
       </div>
+
+      <SearchDialog
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        mode="project"
+        projectId={projectId}
+        onSelect={handleSearchResult}
+        onAction={handleSearchAction}
+      />
 
       <DeleteConfirmDialog
         open={deleteTarget !== null}

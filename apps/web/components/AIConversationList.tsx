@@ -1,11 +1,12 @@
 'use client';
 
-import { Plus, Sparkles } from 'lucide-react';
+import { Plus, Search, Sparkles } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 
 import type { ConversationType, DeliverableType, KnowledgeSourceType } from '@nexus/types';
 
 import { Button } from '@/components/ui/button';
+import { Kbd } from '@/components/ui/kbd';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useCreateConversation,
@@ -66,11 +67,13 @@ export function AIConversationList({
   selectedId,
   onSelect,
   onDeleted,
+  onOpenSearch,
 }: {
   projectId: string;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onDeleted: (id: string) => void;
+  onOpenSearch: () => void;
 }) {
   const { data: conversations, isLoading } = useGetConversations({ variables: projectId });
   // Task chats belong to the task workbench; the project Assistant hides them.
@@ -173,6 +176,21 @@ export function AIConversationList({
         className="w-full justify-start"
       >
         <Plus className="size-4" /> New chat
+      </Button>
+
+      <Button
+        type="button"
+        onClick={onOpenSearch}
+        size="sm"
+        variant="ghost"
+        aria-label="Search this project"
+        className="w-full justify-start"
+      >
+        <Search className="size-4" />
+        <span className="flex-1 text-left">Search</span>
+        <Kbd className="rounded-control border border-border bg-surface-secondary px-1.5 text-[10px] font-bold text-muted-foreground">
+          ⌘⇧K
+        </Kbd>
       </Button>
 
       <div className="flex items-center justify-between px-1 pt-2">
