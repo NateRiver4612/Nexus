@@ -392,6 +392,8 @@ export const attachmentSchema = z
   })
   .openapi('Attachment');
 
+export const attachmentListSchema = z.array(attachmentSchema).openapi('Attachments');
+
 /** Path params for attachment endpoints scoped under a conversation. */
 export const conversationAttachmentParamsSchema = z.object({
   conversationId: idSchema.openapi({

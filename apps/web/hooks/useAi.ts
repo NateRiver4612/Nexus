@@ -1,5 +1,4 @@
 import type {
-  AttachmentType,
   ChatArtifactType,
   ChatAttachmentType,
   ChatCitationType,
@@ -25,12 +24,12 @@ import {
   updateAiSuggestion,
   updateConversation,
 } from '@/api/ai';
-import { confirmAttachment, createAttachmentUploadUrl } from '@/api/attachments';
 
 import {
   aiRunKeys,
   aiSuggestionKeys,
   artifactKeys,
+  attachmentKeys,
   conversationKeys,
   deliverableKeys,
   knowledgeKeys,
@@ -278,6 +277,8 @@ export function useSendMessage({
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: messageKeys.list(conversationId) }),
           queryClient.invalidateQueries({ queryKey: conversationKeys.list(projectId) }),
+          // Sent attachments are now linked to the message, so drafts list no longer includes them.
+          queryClient.invalidateQueries({ queryKey: attachmentKeys.drafts(conversationId) }),
           // Artifacts belong to the project, so a save must refresh any open panel's content
           // (e.g. a new version) and the project's artifact list.
           queryClient.invalidateQueries({ queryKey: artifactKeys.all }),
@@ -298,34 +299,4 @@ export function useSendMessage({
   const stop = useCallback(() => controllerRef.current?.abort(), []);
 
   return { send, stop, pending, error, isStreaming: pending !== null };
-}
-
-/**
- * Uploads one file to chat: request a presigned URL, PUT the file straight to S3, then confirm so
- * the server extracts its text. Only metadata crosses our API — the bytes never touch the API.
- * `onCreated` fires as soon as the server row exists, so the caller can clean up even if a later
- * step fails. Returns the confirmed attachment (status `ready`, or `failed` with a reason).
- */
-export function useUploadAttachment(conversationId: string) {
-  return useCallback(
-    async (file: File, onCreated?: (attachmentId: string) => void): Promise<AttachmentType> => {
-      const { attachmentId, url } = await createAttachmentUploadUrl(conversationId, {
-        name: file.name,
-        mimeType: file.type,
-        size: file.size,
-      });
-
-      onCreated?.(attachmentId);
-
-      const response = await fetch(url, {
-        method: 'PUT',
-        body: file,
-        headers: { 'Content-Type': file.type },
-      });
-      if (!response.ok) throw new Error(`Upload failed (${response.status})`);
-
-      return confirmAttachment(conversationId, attachmentId);
-    },
-    [conversationId],
-  );
 }

@@ -1,5 +1,6 @@
 import type {
   AttachmentDownloadUrlType,
+  AttachmentListType,
   AttachmentType,
   AttachmentUploadUrlResponseType,
   CreateAttachmentUploadUrlInputType,
@@ -18,6 +19,16 @@ export async function createAttachmentUploadUrl(
       json: input,
     }),
   )) as AttachmentUploadUrlResponseType;
+}
+
+export async function getConversationAttachments(
+  conversationId: string,
+): Promise<AttachmentListType> {
+  return (await handleResponse(
+    await apiClient.api.v1.ai.conversations[':conversationId'].attachments.$get({
+      param: { conversationId },
+    }),
+  )) as AttachmentListType;
 }
 
 export async function confirmAttachment(
