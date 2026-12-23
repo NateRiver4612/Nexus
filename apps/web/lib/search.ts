@@ -12,9 +12,21 @@ export function searchResultHref(result: SearchResultType): string | null {
       if (result.taskId) return `/tasks/${result.taskId}?tab=assistant&c=${result.id}`;
       return result.projectId ? `/projects/${result.projectId}/assistant?c=${result.id}` : null;
     case 'artifact':
-      return result.projectId ? `/projects/${result.projectId}/artifacts` : null;
+      return result.projectId
+        ? `/projects/${result.projectId}/artifacts?artifactId=${encodeURIComponent(result.id)}`
+        : null;
+    case 'attachment':
+      if (!result.conversationId) return null;
+      if (result.taskId) {
+        return `/tasks/${result.taskId}?tab=assistant&c=${result.conversationId}`;
+      }
+      return result.projectId
+        ? `/projects/${result.projectId}/assistant?c=${result.conversationId}`
+        : null;
     case 'knowledge':
-      return result.projectId ? `/projects/${result.projectId}/knowledge` : null;
+      return result.projectId
+        ? `/projects/${result.projectId}/knowledge?sourceId=${encodeURIComponent(result.id)}`
+        : null;
     case 'task':
       return `/tasks/${result.id}`;
     case 'milestone':

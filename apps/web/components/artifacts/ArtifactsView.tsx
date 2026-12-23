@@ -33,18 +33,27 @@ const VIEW_OPTIONS: { value: ViewMode; label: string; icon: typeof LayoutGrid }[
 type ArtifactsViewProps = {
   /** Omit for the workspace-wide page. */
   projectId?: string;
+  /** Deep-linked artifact from the URL, when the page syncs selection. */
+  requestedArtifactId?: string | null;
+  onArtifactIdChange?: (artifactId: string | null) => void;
 };
 
-export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
+export const ArtifactsView = ({
+  projectId,
+  requestedArtifactId,
+  onArtifactIdChange,
+}: ArtifactsViewProps) => {
   const isGlobal = !projectId;
 
-  const [view, setView] = useState<ViewMode>('grid');
+  const [view, setView] = useState<ViewMode>(requestedArtifactId ? 'split' : 'grid');
   const [category, setCategory] = useState<ArtifactCategory>('all');
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
   const [selectedMilestoneId, setSelectedMilestoneId] = useState('');
   const [search, setSearch] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
-  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(
+    requestedArtifactId ?? null,
+  );
 
   const debouncedSearch = useDebouncedValue(search);
 
@@ -63,6 +72,29 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
     setSelectedMilestoneId('');
     setSelectedArtifactId(null);
   }, [effectiveProjectId]);
+
+  // External links (search, shared URL) select the artifact even if current filters hide it.
+  useEffect(() => {
+    if (!requestedArtifactId) return;
+    if (requestedArtifactId !== selectedArtifactId) {
+      setCategory('all');
+      setSelectedFolderId(null);
+      setSelectedMilestoneId('');
+      setSearch('');
+    }
+    setSelectedArtifactId(requestedArtifactId);
+    setView('split');
+  }, [requestedArtifactId, selectedArtifactId]);
+
+  // Drop an unknown deep-linked id once this project's artifacts have loaded.
+  useEffect(() => {
+    if (!requestedArtifactId || artifacts === undefined) return;
+    if (artifacts.some((artifact) => artifact.id === requestedArtifactId)) return;
+
+    setSelectedArtifactId(null);
+    setView('grid');
+    onArtifactIdChange?.(null);
+  }, [artifacts, requestedArtifactId, onArtifactIdChange]);
 
   const folderCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -124,8 +156,19 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
     });
   }, [artifacts, category, selectedFolderId, selectedMilestoneId, debouncedSearch]);
 
+  const selectArtifact = (artifactId: string | null) => {
+    setSelectedArtifactId(artifactId);
+    onArtifactIdChange?.(artifactId);
+  };
+
+  const changeView = (next: ViewMode) => {
+    setView(next);
+    if (next === 'grid') onArtifactIdChange?.(null);
+    else if (selectedArtifactId) onArtifactIdChange?.(selectedArtifactId);
+  };
+
   const inspect = (artifact: ArtifactListItemType) => {
-    setSelectedArtifactId(artifact.id);
+    selectArtifact(artifact.id);
     setView('split');
   };
 
@@ -154,7 +197,7 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
                 key={option.value}
                 type="button"
                 aria-pressed={active}
-                onClick={() => setView(option.value)}
+                onClick={() => changeView(option.value)}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-xs font-semibold transition-colors',
                   active
@@ -271,7 +314,7 @@ export const ArtifactsView = ({ projectId }: ArtifactsViewProps) => {
           artifacts={visibleArtifacts}
           isLoading={isLoading}
           selectedArtifactId={selectedArtifactId}
-          onSelectArtifact={(artifact) => setSelectedArtifactId(artifact.id)}
+          onSelectArtifact={(artifact) => selectArtifact(artifact.id)}
         />
       )}
     </div>

@@ -6,6 +6,7 @@ import { idSchema } from './common';
 export const searchResultTypeSchema = z.enum([
   'project',
   'artifact',
+  'attachment',
   'chat',
   'task',
   'milestone',
@@ -23,6 +24,8 @@ export const searchResultSchema = z
     projectName: z.string().nullable(),
     // For chats, the task the conversation belongs to; null for every other type.
     taskId: idSchema.nullable(),
+    // The chat to open for chat and attachment hits; null for every other type.
+    conversationId: idSchema.nullable(),
   })
   .openapi('SearchResult');
 

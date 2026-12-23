@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import type { SearchQueryType } from '@nexus/types';
 
@@ -11,5 +11,6 @@ export function useSearch(query: SearchQueryType) {
     queryKey: searchKeys.results(query),
     queryFn: () => search(query),
     enabled: query.q.length > 0,
+    placeholderData: keepPreviousData,
   });
 }
