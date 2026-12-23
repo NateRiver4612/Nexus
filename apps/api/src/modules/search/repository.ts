@@ -37,6 +37,8 @@ export type SearchScope =
 export const SearchRepository = (db: Db) => {
   // Terms are user input, so escape LIKE wildcards to keep `%`/`_` literal.
   const pattern = (q: string) => `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  // An empty q skips the text filter so the default state lists recent items in scope.
+  const term = (q: string) => (q.length > 0 ? pattern(q) : undefined);
 
   const scopeCondition = (scope: SearchScope) =>
     scope.kind === 'workspace'
@@ -58,7 +60,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async projects(scope: SearchScope, q: string): Promise<SearchHit[]> {
-      const term = pattern(q);
+      const match = term(q);
       const rows = await db
         .select({
           id: projects.id,
@@ -72,7 +74,7 @@ export const SearchRepository = (db: Db) => {
         .where(
           and(
             scopeCondition(scope),
-            or(ilike(projects.name, term), ilike(projects.description, term)),
+            match ? or(ilike(projects.name, match), ilike(projects.description, match)) : undefined,
           ),
         )
         .orderBy(desc(projects.updatedAt))
@@ -87,6 +89,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async artifacts(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const match = term(q);
       const rows = await db
         .select({
           id: artifacts.id,
@@ -97,7 +100,7 @@ export const SearchRepository = (db: Db) => {
         })
         .from(artifacts)
         .innerJoin(projects, eq(projects.id, artifacts.projectId))
-        .where(and(scopeCondition(scope), ilike(artifacts.name, pattern(q))))
+        .where(and(scopeCondition(scope), match ? ilike(artifacts.name, match) : undefined))
         .orderBy(desc(artifacts.updatedAt))
         .limit(SEARCH_LIMIT);
 
@@ -111,6 +114,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async attachments(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const match = term(q);
       const rows = await db
         .select({
           id: conversationAttachments.id,
@@ -131,7 +135,7 @@ export const SearchRepository = (db: Db) => {
             eq(conversations.userId, scope.userId),
             eq(conversationAttachments.userId, scope.userId),
             isNotNull(conversationAttachments.messageId),
-            ilike(conversationAttachments.name, pattern(q)),
+            match ? ilike(conversationAttachments.name, match) : undefined,
           ),
         )
         .orderBy(desc(conversationAttachments.updatedAt))
@@ -141,6 +145,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async chats(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const match = term(q);
       const rows = await db
         .select({
           id: conversations.id,
@@ -156,7 +161,7 @@ export const SearchRepository = (db: Db) => {
           and(
             scopeCondition(scope),
             eq(conversations.userId, scope.userId),
-            ilike(conversations.title, pattern(q)),
+            match ? ilike(conversations.title, match) : undefined,
           ),
         )
         .orderBy(desc(conversations.updatedAt))
@@ -171,7 +176,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async tasks(scope: SearchScope, q: string): Promise<SearchHit[]> {
-      const term = pattern(q);
+      const match = term(q);
       const rows = await db
         .select({
           id: tasks.id,
@@ -184,7 +189,10 @@ export const SearchRepository = (db: Db) => {
         .from(tasks)
         .innerJoin(projects, eq(projects.id, tasks.projectId))
         .where(
-          and(scopeCondition(scope), or(ilike(tasks.title, term), ilike(tasks.description, term))),
+          and(
+            scopeCondition(scope),
+            match ? or(ilike(tasks.title, match), ilike(tasks.description, match)) : undefined,
+          ),
         )
         .orderBy(desc(tasks.updatedAt))
         .limit(SEARCH_LIMIT);
@@ -198,7 +206,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async milestones(scope: SearchScope, q: string): Promise<SearchHit[]> {
-      const term = pattern(q);
+      const match = term(q);
       const rows = await db
         .select({
           id: milestones.id,
@@ -213,7 +221,9 @@ export const SearchRepository = (db: Db) => {
         .where(
           and(
             scopeCondition(scope),
-            or(ilike(milestones.title, term), ilike(milestones.description, term)),
+            match
+              ? or(ilike(milestones.title, match), ilike(milestones.description, match))
+              : undefined,
           ),
         )
         .orderBy(desc(milestones.updatedAt))
@@ -228,6 +238,7 @@ export const SearchRepository = (db: Db) => {
     },
 
     async knowledge(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const match = term(q);
       const rows = await db
         .select({
           id: knowledgeSources.id,
@@ -238,7 +249,7 @@ export const SearchRepository = (db: Db) => {
         })
         .from(knowledgeSources)
         .innerJoin(projects, eq(projects.id, knowledgeSources.projectId))
-        .where(and(scopeCondition(scope), ilike(knowledgeSources.name, pattern(q))))
+        .where(and(scopeCondition(scope), match ? ilike(knowledgeSources.name, match) : undefined))
         .orderBy(desc(knowledgeSources.updatedAt))
         .limit(SEARCH_LIMIT);
 
