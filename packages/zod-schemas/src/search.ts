@@ -34,7 +34,8 @@ export const searchResultsSchema = z.array(searchResultSchema).openapi('SearchRe
 export const searchTypesSchema = z.array(searchResultTypeSchema);
 
 export const searchQuerySchema = z.object({
-  q: z.string().min(1).max(200),
+  // Empty q is the dialog's default state: return recent items in scope.
+  q: z.string().max(200).default(''),
   projectId: idSchema.optional(),
   // An empty list means "every type"; the server decides the meaningful default.
   types: searchTypesSchema.default([]),
