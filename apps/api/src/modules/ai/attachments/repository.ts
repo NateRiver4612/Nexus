@@ -19,6 +19,27 @@ export const AttachmentRepository = (db: Db) => ({
       .where(inArray(conversationAttachments.id, ids));
   },
 
+  /** Unsent drafts for a conversation, newest first. */
+  async listDraftsByConversation({
+    conversationId,
+    userId,
+  }: {
+    conversationId: string;
+    userId: string;
+  }) {
+    return db
+      .select()
+      .from(conversationAttachments)
+      .where(
+        and(
+          eq(conversationAttachments.conversationId, conversationId),
+          eq(conversationAttachments.userId, userId),
+          isNull(conversationAttachments.messageId),
+        ),
+      )
+      .orderBy(desc(conversationAttachments.createdAt));
+  },
+
   /** Newest match by filename within a conversation; the model supplies the name. */
   async findByConversationAndName({
     conversationId,

@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 import { getRedis } from './redis';
 import KnowledgeWorker from './modules/knowledge/worker';
 import AIWorker from './modules/ai/worker';
+import AttachmentWorker from './modules/ai/attachments/worker';
 import ResearchWorker from './modules/research/worker';
 import ThumbnailWorker from './thumbnails/worker';
 
@@ -40,6 +41,7 @@ export function startWorkers() {
 
   const knowledgeWorkder = KnowledgeWorker();
   const aiWorker = AIWorker();
+  const attachmentWorker = AttachmentWorker();
   const researchWorker = ResearchWorker();
   const thumbnailWorker = ThumbnailWorker();
 
@@ -47,7 +49,7 @@ export function startWorkers() {
   pingWorker.on('failed', onFailed);
 
   globalForWorkers.nexusWorkers = Object.assign(
-    [pingWorker, knowledgeWorkder, aiWorker, researchWorker, thumbnailWorker],
+    [pingWorker, knowledgeWorkder, aiWorker, attachmentWorker, researchWorker, thumbnailWorker],
     {
       startedAt: new Date().toISOString(),
     },
