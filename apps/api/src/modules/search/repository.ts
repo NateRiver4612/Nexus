@@ -1,7 +1,8 @@
-import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, isNotNull, isNull, or, sql } from 'drizzle-orm';
 
 import {
   artifacts,
+  conversationAttachments,
   conversations,
   knowledgeSources,
   milestones,
@@ -24,6 +25,8 @@ export type SearchHit = {
   projectName: string;
   /** For chats, the task the conversation belongs to; null otherwise. */
   taskId: string | null;
+  /** For chat and attachment hits, the conversation to open; null otherwise. */
+  conversationId: string | null;
   updatedAt: Date;
 };
 
@@ -75,7 +78,12 @@ export const SearchRepository = (db: Db) => {
         .orderBy(desc(projects.updatedAt))
         .limit(SEARCH_LIMIT);
 
-      return rows.map((row) => ({ ...row, type: 'project' as const, taskId: null }));
+      return rows.map((row) => ({
+        ...row,
+        type: 'project' as const,
+        taskId: null,
+        conversationId: null,
+      }));
     },
 
     async artifacts(scope: SearchScope, q: string): Promise<SearchHit[]> {
@@ -98,7 +106,38 @@ export const SearchRepository = (db: Db) => {
         snippet: null,
         type: 'artifact' as const,
         taskId: null,
+        conversationId: null,
       }));
+    },
+
+    async attachments(scope: SearchScope, q: string): Promise<SearchHit[]> {
+      const rows = await db
+        .select({
+          id: conversationAttachments.id,
+          title: conversationAttachments.name,
+          snippet: conversations.title,
+          conversationId: conversationAttachments.conversationId,
+          projectId: conversations.projectId,
+          projectName: projects.name,
+          taskId: conversations.taskId,
+          updatedAt: conversationAttachments.updatedAt,
+        })
+        .from(conversationAttachments)
+        .innerJoin(conversations, eq(conversations.id, conversationAttachments.conversationId))
+        .innerJoin(projects, eq(projects.id, conversations.projectId))
+        .where(
+          and(
+            scopeCondition(scope),
+            eq(conversations.userId, scope.userId),
+            eq(conversationAttachments.userId, scope.userId),
+            isNotNull(conversationAttachments.messageId),
+            ilike(conversationAttachments.name, pattern(q)),
+          ),
+        )
+        .orderBy(desc(conversationAttachments.updatedAt))
+        .limit(SEARCH_LIMIT);
+
+      return rows.map((row) => ({ ...row, type: 'attachment' as const }));
     },
 
     async chats(scope: SearchScope, q: string): Promise<SearchHit[]> {
@@ -123,7 +162,12 @@ export const SearchRepository = (db: Db) => {
         .orderBy(desc(conversations.updatedAt))
         .limit(SEARCH_LIMIT);
 
-      return rows.map((row) => ({ ...row, snippet: null, type: 'chat' as const }));
+      return rows.map((row) => ({
+        ...row,
+        snippet: null,
+        type: 'chat' as const,
+        conversationId: row.id,
+      }));
     },
 
     async tasks(scope: SearchScope, q: string): Promise<SearchHit[]> {
@@ -145,7 +189,12 @@ export const SearchRepository = (db: Db) => {
         .orderBy(desc(tasks.updatedAt))
         .limit(SEARCH_LIMIT);
 
-      return rows.map((row) => ({ ...row, type: 'task' as const, taskId: null }));
+      return rows.map((row) => ({
+        ...row,
+        type: 'task' as const,
+        taskId: null,
+        conversationId: null,
+      }));
     },
 
     async milestones(scope: SearchScope, q: string): Promise<SearchHit[]> {
@@ -170,7 +219,12 @@ export const SearchRepository = (db: Db) => {
         .orderBy(desc(milestones.updatedAt))
         .limit(SEARCH_LIMIT);
 
-      return rows.map((row) => ({ ...row, type: 'milestone' as const, taskId: null }));
+      return rows.map((row) => ({
+        ...row,
+        type: 'milestone' as const,
+        taskId: null,
+        conversationId: null,
+      }));
     },
 
     async knowledge(scope: SearchScope, q: string): Promise<SearchHit[]> {
@@ -193,6 +247,7 @@ export const SearchRepository = (db: Db) => {
         snippet: null,
         type: 'knowledge' as const,
         taskId: null,
+        conversationId: null,
       }));
     },
   };

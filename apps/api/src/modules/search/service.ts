@@ -34,7 +34,9 @@ export function SearchService(db: Db) {
 
     // An empty `types` means every type; a project-scoped search never returns the project itself.
     const requested = new Set<string>(
-      types.length > 0 ? types : ['artifact', 'chat', 'task', 'milestone', 'knowledge', 'project'],
+      types.length > 0
+        ? types
+        : ['artifact', 'attachment', 'chat', 'task', 'milestone', 'knowledge', 'project'],
     );
     const lookups: Array<Promise<SearchHit[]>> = [];
 
@@ -42,6 +44,7 @@ export function SearchService(db: Db) {
       lookups.push(repository.projects(scope, q));
     }
     if (requested.has('artifact')) lookups.push(repository.artifacts(scope, q));
+    if (requested.has('attachment')) lookups.push(repository.attachments(scope, q));
     if (requested.has('chat')) lookups.push(repository.chats(scope, q));
     if (requested.has('task')) lookups.push(repository.tasks(scope, q));
     if (requested.has('milestone')) lookups.push(repository.milestones(scope, q));
@@ -51,7 +54,7 @@ export function SearchService(db: Db) {
     hits.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 
     return hits.map(
-      ({ type, id, title, snippet, projectId: hitProjectId, projectName, taskId }) => ({
+      ({
         type,
         id,
         title,
@@ -59,6 +62,16 @@ export function SearchService(db: Db) {
         projectId: hitProjectId,
         projectName,
         taskId,
+        conversationId,
+      }) => ({
+        type,
+        id,
+        title,
+        snippet,
+        projectId: hitProjectId,
+        projectName,
+        taskId,
+        conversationId,
       }),
     );
   }
