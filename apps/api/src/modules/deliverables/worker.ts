@@ -63,7 +63,7 @@ async function writeProjectDeliverables({
           updatedAt: new Date(),
         })
         .where(eq(aiRuns.id, runId));
-      return false;
+      return;
     }
 
     // Step 4 stores deliverable ids; replacing the rows makes those ids dangle, so the
@@ -103,8 +103,6 @@ async function writeProjectDeliverables({
         updatedAt: new Date(),
       })
       .where(eq(aiRuns.id, runId));
-
-    return true;
   });
 }
 
@@ -166,6 +164,4 @@ export async function handleDeliverableSuggestionJob({
 
     throw new UnrecoverableError(`Deliverable suggestion failed: ${message}`);
   }
-
-  return { ok: true };
 }

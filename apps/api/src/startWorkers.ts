@@ -34,7 +34,6 @@ export function startWorkers() {
     'ping',
     async (job) => {
       console.log(`[worker] ping job ${job.id}: ${job.data.message ?? 'pong'}`);
-      return 'pong';
     },
     { connection: getRedis() },
   );
