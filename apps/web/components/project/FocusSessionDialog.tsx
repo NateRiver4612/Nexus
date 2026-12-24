@@ -103,7 +103,7 @@ export const FocusSessionDialog = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5">
+      <DialogContent contentClassName="gap-5">
         <div className="space-y-2 pr-10">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-pill bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-accent-foreground">

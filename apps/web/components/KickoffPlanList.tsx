@@ -283,7 +283,10 @@ export const KickoffPlanList = ({
       )}
 
       <Dialog open={detailOpen} onOpenChange={setDetailOpen}>
-        <DialogContent className="flex max-h-[85vh] max-w-3xl flex-col overflow-hidden">
+        <DialogContent
+          className="flex max-h-[85vh] max-w-3xl flex-col overflow-hidden"
+          animateHeight={false}
+        >
           <div className="shrink-0">
             <DialogHeader>
               <DialogTitle className="pr-8">{activeMilestone?.title ?? 'Milestone'}</DialogTitle>

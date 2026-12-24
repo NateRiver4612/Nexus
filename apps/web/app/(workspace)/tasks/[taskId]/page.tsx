@@ -151,6 +151,8 @@ const TaskDetailPage = () => {
 
   const noteParam = searchParams.get('noteId');
   const tabParam = searchParams.get('tab');
+  // Deep link from search: open this exact task chat in the assistant tab.
+  const conversationParam = searchParams.get('c') ?? undefined;
   // `?noteId=new` is the explicit blank-note state; with no param we default to the first note.
   const activeNoteId =
     noteParam === 'new'
@@ -240,6 +242,7 @@ const TaskDetailPage = () => {
             projectId={task.project.id}
             noteId={activeNoteId}
             initialMode={tabParam === 'assistant' ? 'assistant' : 'note'}
+            initialConversationId={conversationParam}
             onNoteCreated={showNote}
             onNoteDeleted={() => showNote()}
             onNewNote={() => showNote('new')}

@@ -20,6 +20,15 @@ export function toArtifactRefs(artifacts: ArtifactListType): ArtifactRefType[] {
   });
 }
 
+/** The panel ref for one artifact id, or undefined when it isn't in the list. */
+export function findArtifactRef(
+  artifacts: ArtifactListType,
+  id: string,
+): ArtifactRefType | undefined {
+  const artifact = artifacts.find((item) => item.id === id);
+  return artifact ? toArtifactRefs([artifact])[0] : undefined;
+}
+
 type ArtifactKind = ArtifactRefType['type'];
 
 /** Gallery filter pills, mapped from the stored artifact types (no extra DB categories). */

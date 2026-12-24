@@ -13,15 +13,21 @@ import {
 type UseTaskConversationsParams = {
   projectId: string;
   taskId: string;
+  /** Chat to select when deep-linked from search. */
+  initialConversationId?: string;
 };
 
 /** Task-scoped conversation list plus selection and chat actions. */
-export function useTaskConversations({ projectId, taskId }: UseTaskConversationsParams) {
+export function useTaskConversations({
+  projectId,
+  taskId,
+  initialConversationId,
+}: UseTaskConversationsParams) {
   const { data: conversations = [], isLoading } = useGetConversations({ variables: projectId });
   const createConversation = useCreateConversation(projectId);
   const updateConversation = useUpdateConversation(projectId);
   const deleteConversation = useDeleteConversation(projectId);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialConversationId ?? null);
 
   // A task panel only shows chats opened from this task, never project-level ones.
   const taskConversations = useMemo(
@@ -29,10 +35,11 @@ export function useTaskConversations({ projectId, taskId }: UseTaskConversations
     [conversations, taskId],
   );
 
-  // Conversations belong to a project, so a different project starts a fresh selection.
+  // A different project or a new deep-linked chat replaces the current selection.
+  // This also owns the initial selection, so keep it in sync with the URL.
   useEffect(() => {
-    setSelectedId(null);
-  }, [projectId]);
+    setSelectedId(initialConversationId ?? null);
+  }, [projectId, initialConversationId]);
 
   const activeId =
     (taskConversations.some((conversation) => conversation.id === selectedId)

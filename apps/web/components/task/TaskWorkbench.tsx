@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -20,6 +20,8 @@ type TaskWorkbenchProps = {
   noteId?: string;
   /** Opens the workbench on this tab; used by deep links that jump straight to the chat. */
   initialMode?: TaskWorkbenchMode;
+  /** Deep-linked task chat to select when the assistant opens. */
+  initialConversationId?: string;
   onNoteCreated?: (noteId: string) => void;
   onNoteDeleted?: () => void;
   onNewNote?: () => void;
@@ -32,6 +34,7 @@ const TaskWorkbench = ({
   projectId,
   noteId,
   initialMode = 'note',
+  initialConversationId,
   onNoteCreated,
   onNoteDeleted,
   onNewNote,
@@ -41,6 +44,13 @@ const TaskWorkbench = ({
   // Mount the assistant on first open, then keep it alive so returning to the tab never
   // remounts ChatPanel (which would drop the stream, scroll position, and message state).
   const [assistantMounted, setAssistantMounted] = useState(initialMode === 'assistant');
+
+  // Search can deep-link another chat while this workbench stays mounted, so follow the
+  // URL on change instead of only reading it on mount.
+  useEffect(() => {
+    setMode(initialMode);
+    if (initialMode === 'assistant') setAssistantMounted(true);
+  }, [initialMode, initialConversationId]);
 
   const selectMode = useCallback((next: TaskWorkbenchMode) => {
     setMode(next);
@@ -83,7 +93,12 @@ const TaskWorkbench = ({
               mode !== 'assistant' && 'invisible pointer-events-none',
             )}
           >
-            <TaskAssistantPanel projectId={projectId} taskId={taskId} headerEnd={headerTabs} />
+            <TaskAssistantPanel
+              projectId={projectId}
+              taskId={taskId}
+              initialConversationId={initialConversationId}
+              headerEnd={headerTabs}
+            />
           </div>
         )}
       </Card>

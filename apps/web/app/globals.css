@@ -324,7 +324,7 @@
   --radius-control: 10px;
   --radius-input: 12px;
   --radius-item: 16px;
-  --radius-card: 24px;
+  --radius-card: 20px;
   --radius-shell: 32px;
   --radius-pill: 9999px;
   --shadow-shell: var(--shell-shadow);

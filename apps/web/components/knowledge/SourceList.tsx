@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { KnowledgeSourceType } from '@nexus/types';
 
 import { Skeleton } from '@/components/ui/skeleton';
@@ -51,6 +51,8 @@ export function SourceList({
   onDelete,
   onlyView = false,
   selectable = false,
+  requestedSourceId,
+  onSourceIdChange,
 }: {
   projectId: string;
   showEmptyText?: boolean;
@@ -58,6 +60,9 @@ export function SourceList({
   onlyView?: boolean;
   /** Adds row checkboxes, select-all, and bulk deletion. */
   selectable?: boolean;
+  /** Deep-linked source from the URL, when the page syncs preview selection. */
+  requestedSourceId?: string | null;
+  onSourceIdChange?: (sourceId: string | null) => void;
 }) {
   const { data: sources, isLoading } = useGetKnowledgeSources({ variables: projectId });
 
@@ -77,6 +82,29 @@ export function SourceList({
   const [preview, setPreview] = useState<KnowledgeSourceType | null>(null);
   const [error, setError] = useState<string | null>(null);
   const deletingRef = useRef(false);
+
+  const openPreview = (source: KnowledgeSourceType) => {
+    setPreview(source);
+    onSourceIdChange?.(source.id);
+  };
+
+  const closePreview = () => {
+    setPreview(null);
+    onSourceIdChange?.(null);
+  };
+
+  // Open an `?sourceId=` deep-link once the sources load; ignore ids that can't be previewed.
+  useEffect(() => {
+    if (!requestedSourceId || preview?.id === requestedSourceId || sources === undefined) return;
+
+    const match = sources.find((source) => source.id === requestedSourceId);
+    if (!match || match.status !== 'ready' || !match.content) {
+      onSourceIdChange?.(null);
+      return;
+    }
+
+    setPreview(match);
+  }, [requestedSourceId, sources, preview, onSourceIdChange]);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -225,7 +253,7 @@ export function SourceList({
                 if ((event.target as Element).closest('button, a, input, [role="menuitem"]')) {
                   return;
                 }
-                setPreview(file);
+                openPreview(file);
               }}
               onKeyDown={(event) => {
                 if (!canPreview) return;
@@ -233,7 +261,7 @@ export function SourceList({
                 if (event.target !== event.currentTarget) return;
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault();
-                  setPreview(file);
+                  openPreview(file);
                 }
               }}
               className={cn(
@@ -305,7 +333,7 @@ export function SourceList({
                     canOpenOriginal={Boolean(file.sourceRef)}
                     canDelete={!onlyView}
                     sourceRef={file.sourceRef ?? null}
-                    onPreview={() => setPreview(file)}
+                    onPreview={() => openPreview(file)}
                     onDownload={() => downloadSource(file)}
                     onDelete={() => {
                       if (isFailed) {
@@ -340,7 +368,7 @@ export function SourceList({
         open={preview !== null}
         onDownload={preview ? () => downloadSource(preview) : undefined}
         onOpenChange={(open) => {
-          if (!open) setPreview(null);
+          if (!open) closePreview();
         }}
       />
 
