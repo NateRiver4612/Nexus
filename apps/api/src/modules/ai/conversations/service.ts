@@ -7,7 +7,7 @@ import type {
 } from '@nexus/types';
 
 import { ensureExists, InternalError, NotFoundError } from '../../../errors';
-import { referencedStorageKeys, unreferencedStorageKeys } from '../../../storage-references';
+import { discardUnreferencedObjects } from '../../../storage-keys';
 import { ArtifactService } from '../../artifacts/service';
 import { assertProjectAccess } from '../../projects/service';
 import { TaskService } from '../../tasks/service';
@@ -137,16 +137,10 @@ export function ConversationService(db: Db) {
       return keys;
     });
 
-    // The chat's attachment rows are gone, so any remaining reference has another owner.
-    const referenced = await referencedStorageKeys({ db, keys: attachmentKeys });
-    const deletableAttachmentKeys = unreferencedStorageKeys({
-      keys: attachmentKeys,
-      referenced,
-    });
-
+    // The chat's attachment rows are gone; drop the shared bytes only once nothing else references them.
     await Promise.all([
       ArtifactService(db).removeStorageObjects(artifactKeys),
-      AttachmentService(db).removeStorageObjects(deletableAttachmentKeys),
+      discardUnreferencedObjects({ db, keys: attachmentKeys }),
     ]);
   }
 

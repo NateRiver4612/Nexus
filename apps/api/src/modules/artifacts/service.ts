@@ -13,15 +13,15 @@ import type {
 
 import { ensure, ensureExists, NotFoundError, ValidationError } from '../../errors';
 import { modelForTask } from '../../lib/client';
-import { deleteObject, getObject, presignGetUrl, putObject } from '../../storage';
-import { deletePdfPreview, getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
+import { getObject, presignGetUrl, putObject } from '../../storage';
+import { discardObject } from '../../storage-keys';
+import { getPdfPreview, isPdfPreviewMime } from '../../documents/preview';
 import { getDeepSeekProvider } from '../ai/providers';
 import {
   ARTIFACT_REFINE_MAX_TOKENS,
   ARTIFACT_REFINE_SYSTEM_PROMPT,
 } from '../ai/prompts/artifactRefine';
 import {
-  deleteThumbnail,
   getThumbnailUrl as presignThumbnailUrl,
   isThumbnailableMime,
   type ThumbnailResult,
@@ -752,17 +752,6 @@ function buildStorageKey({
   versionId: string;
 }) {
   return `artifacts/${projectId}/${artifactId}/${versionId}`;
-}
-
-async function discardObject(key: string) {
-  try {
-    await deleteObject(key);
-    await deleteThumbnail(key);
-    await deletePdfPreview(key);
-  } catch (error) {
-    // Best-effort: a leftover object costs storage only, and must not mask the real outcome.
-    console.warn(`[artifacts] could not delete S3 object ${key}`, error);
-  }
 }
 
 function toView(row: Artifact): ArtifactType {

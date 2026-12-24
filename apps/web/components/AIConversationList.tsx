@@ -3,11 +3,7 @@
 import { Plus, Sparkles } from 'lucide-react';
 import { useState, type KeyboardEvent } from 'react';
 
-import type {
-  ConversationType,
-  DeliverableType,
-  KnowledgeSourceType,
-} from '@nexus/types';
+import type { ConversationType, DeliverableType, KnowledgeSourceType } from '@nexus/types';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -78,7 +74,9 @@ export function AIConversationList({
 }) {
   const { data: conversations, isLoading } = useGetConversations({ variables: projectId });
   // Task chats belong to the task workbench; the project Assistant hides them.
-  const projectConversations = conversations?.filter((conversation) => conversation.taskId === null);
+  const projectConversations = conversations?.filter(
+    (conversation) => conversation.taskId === null,
+  );
   const createConversation = useCreateConversation(projectId);
   const updateConversation = useUpdateConversation(projectId);
 

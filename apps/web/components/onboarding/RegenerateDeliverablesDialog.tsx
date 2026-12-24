@@ -40,9 +40,9 @@ export const RegenerateDeliverablesDialog = ({
             Regenerate suggestions?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            This replaces your current deliverables with a fresh set built from your latest
-            project details and sources. Your current selection will be cleared, so you&apos;ll
-            need to pick the deliverables again.
+            This replaces your current deliverables with a fresh set built from your latest project
+            details and sources. Your current selection will be cleared, so you&apos;ll need to pick
+            the deliverables again.
           </AlertDialogDescription>
         </AlertDialogHeader>
 

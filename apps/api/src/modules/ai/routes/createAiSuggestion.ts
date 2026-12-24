@@ -9,10 +9,13 @@ import {
 
 import type { AiSuggestionType } from '@nexus/types';
 
+import { requireProjectAccess } from '../../projects/middlewares';
+
 export const createAiSuggestionRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'post',
-    path: '/suggestions/{projectId}',
+    path: '/:projectId/suggestions',
+    middleware: [requireProjectAccess],
     request: {
       params: projectIdParamsSchema,
       body: {

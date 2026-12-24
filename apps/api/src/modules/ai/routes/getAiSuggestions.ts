@@ -6,10 +6,13 @@ import {
   projectIdParamsSchema,
 } from '@nexus/zod-schemas';
 
+import { requireProjectAccess } from '../../projects/middlewares';
+
 export const getAiSuggestionsRoute = defineOpenAPIRoute({
   route: createRoute({
     method: 'get',
-    path: '/suggestions/{projectId}',
+    path: '/:projectId/suggestions',
+    middleware: [requireProjectAccess],
     request: {
       params: projectIdParamsSchema,
     },

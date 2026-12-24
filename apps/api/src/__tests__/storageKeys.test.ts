@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { contentHash, contentStorageKey } from '../contentKey';
+import { contentHash, contentStorageKey } from '../storage-keys';
 
 describe('content-addressed keys', () => {
   test('hashes identical bytes the same and different bytes differently', () => {

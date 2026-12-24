@@ -8,6 +8,7 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { env } from './env';
+import { withUnrecoverable } from './queue-errors';
 
 const globalForStorage = globalThis as unknown as { nexusS3?: S3Client };
 
@@ -111,6 +112,22 @@ export async function getObject(key: string) {
     body: Buffer.from(bytes),
     contentType: response.ContentType ?? 'application/octet-stream',
   };
+}
+
+/** Loads an uploaded object from storage, failing fast when it no longer exists. */
+export async function fetchStoredObject(storageKey: string) {
+  // A missing object won't appear on retry; other S3 errors (network, 5xx) are worth retrying.
+  return withUnrecoverable({
+    promise: getObject(storageKey),
+    isUnrecoverable: (error) => {
+      const { name, $metadata } = error as {
+        name?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      return name === 'NoSuchKey' || name === 'NotFound' || $metadata?.httpStatusCode === 404;
+    },
+    message: 'The uploaded file could not be found.',
+  });
 }
 
 /** Upload raw bytes (e.g. after processing). */

@@ -35,12 +35,13 @@ export const createUploadUrlRoute = defineOpenAPIRoute({
     },
   }),
   handler: async (c) => {
+    const { projectId } = c.req.valid('param');
     const input = c.req.valid('json');
 
     const db = getDb();
     const knowledgeService = KnowledgeService(db);
 
-    const result = await knowledgeService.getUploadUrl(input);
+    const result = await knowledgeService.getUploadUrl({ projectId, ...input });
     return c.json(result, 200);
   },
 });

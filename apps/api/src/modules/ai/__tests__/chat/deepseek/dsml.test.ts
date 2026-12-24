@@ -134,9 +134,7 @@ describe('DsmlSieve', () => {
 
     expect(out.text).toBe('Searching.\n\n');
     expect(out.text).not.toContain('DSML');
-    expect(out.calls).toEqual([
-      { name: 'search_knowledge', args: { limit: 8, query: 'auth' } },
-    ]);
+    expect(out.calls).toEqual([{ name: 'search_knowledge', args: { limit: 8, query: 'auth' } }]);
     expect(sieve.flush()).toEqual({ text: '', calls: [] });
   });
 
