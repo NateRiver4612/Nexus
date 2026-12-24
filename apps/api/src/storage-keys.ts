@@ -226,7 +226,7 @@ export async function discardUnreferencedObjects({
         },
         {
           // If requireLock is true (default), then if we can't acquire the lock we return {acquired: false} withought running the async function.
-          // This is safer than deleting while another
+          // This is safer than deleting while another operation is still using the object.
           requireLock: true,
         },
       );
