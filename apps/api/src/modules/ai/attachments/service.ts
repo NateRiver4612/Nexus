@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { UnrecoverableError } from 'bullmq';
 import type { ConversationAttachment, Db } from '@nexus/db';
 import type { AttachmentType } from '@nexus/types';
 import { MAX_FILE_SIZE } from '@nexus/zod-schemas/constants';
@@ -24,7 +25,37 @@ import { enqueueThumbnail } from '../../../thumbnails/queue';
 import { extractAudioFromBuffer, extractFromBuffer } from '../../knowledge/extract';
 import { sanitizeExtractedText } from '../../knowledge/helpers';
 import { ConversationService } from '../conversations/service';
+import { enqueueAttachmentProcess } from './queue';
 import { AttachmentRepository } from './repository';
+
+/** Expected non-failure exits of `processAttachment`; genuine failures still throw. */
+export type AttachmentProcessOutcome =
+  | { status: 'ready' }
+  | {
+      status: 'skipped';
+      reason: 'attachment_missing' | 'conversation_unavailable' | 'deleted_during_processing';
+    };
+
+type SkipReason = Extract<AttachmentProcessOutcome, { status: 'skipped' }>['reason'];
+
+/**
+ * Ends a run with its outcome, optionally dropping unreferenced objects it wrote.
+ * Example: deleted mid-run → status 'skipped', reason 'deleted_during_processing'
+ * → cleans [originalKey, canonicalKey], returns { status: 'skipped', reason }.
+ */
+async function endProcessing({
+  db,
+  keys = [],
+  ...outcome
+}: { db: Db; keys?: string[] } & (
+  | { status: 'ready' }
+  | { status: 'skipped'; reason: SkipReason }
+)): Promise<AttachmentProcessOutcome> {
+  if (keys.length > 0) await discardUnreferencedObjects({ db, keys });
+  return outcome.status === 'ready'
+    ? { status: 'ready' }
+    : { status: 'skipped', reason: outcome.reason };
+}
 
 function toView(row: ConversationAttachment): AttachmentType {
   return {
@@ -103,9 +134,8 @@ export function AttachmentService(db: Db) {
   }
 
   /**
-   * Verifies the stored object and extracts its text. Runs after the browser's presigned PUT,
-   * so the user sees `ready`/`failed` before sending. Extraction failures mark the row `failed`
-   * with a message rather than throwing — a scanned PDF or corrupt file is an expected outcome.
+   * Verifies the uploaded object and queues extraction. Runs right after the browser's presigned
+   * PUT; the worker keeps going if the user navigates away, and the client polls `status`.
    */
   async function confirm({
     conversationId,
@@ -116,7 +146,7 @@ export function AttachmentService(db: Db) {
     attachmentId: string;
     userId: string;
   }): Promise<AttachmentType> {
-    const { attachment, projectId } = await requireOwned({ conversationId, attachmentId, userId });
+    const { attachment } = await requireOwned({ conversationId, attachmentId, userId });
 
     await repository.update(attachmentId, { status: 'processing', errorMessage: null });
 
@@ -129,18 +159,78 @@ export function AttachmentService(db: Db) {
         throw new Error('File exceeds the 25 MB limit.');
       }
 
+      await enqueueAttachmentProcess({ attachmentId });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not read the file.';
+      await repository.update(attachmentId, { status: 'failed', errorMessage: message });
+    }
+
+    return toView(
+      ensureExists(await repository.getById(attachmentId), NotFoundError('Attachment not found.')),
+    );
+  }
+
+  /**
+   * Worker half of confirm: dedupes bytes, generates a thumbnail, extracts text, and marks the row
+   * ready/failed. Re-checks the row around storage work so a draft deleted mid-run (conversation
+   * delete or TTL cleanup) can't be resurrected or leave unreferenced bytes behind.
+   *
+   * Return = intentional completion: `ready`, or `skipped` when the draft/conversation is gone
+   * (e.g. deleted mid-run → finish quietly, no retry). Throw = real failure: BullMQ retries it
+   * (e.g. transient S3/network error), except `UnrecoverableError` which fails immediately.
+   */
+  async function processAttachment({
+    attachmentId,
+    isFinalAttempt = true,
+  }: {
+    attachmentId: string;
+    isFinalAttempt?: boolean;
+  }): Promise<AttachmentProcessOutcome> {
+    const attachment = await repository.getById(attachmentId);
+    // Draft is gone — returning completes the job without retry or failure noise.
+    if (!attachment) return endProcessing({ db, status: 'skipped', reason: 'attachment_missing' });
+
+    let projectId: string;
+    try {
+      projectId = (
+        await conversations.get({
+          id: attachment.conversationId,
+          userId: attachment.userId,
+        })
+      ).projectId;
+    } catch (error) {
+      if (error instanceof NotFoundError) {
+        return endProcessing({ db, status: 'skipped', reason: 'conversation_unavailable' });
+      }
+      throw error;
+    }
+
+    let storageKey = attachment.storageKey;
+
+    try {
       // Identical bytes in this project resolve to one object, so the knowledge source created on
       // send (and any later re-upload) can share this file instead of storing another copy.
-      const { body, storageKey } = await reuseSharedBytes({
+      const reused = await reuseSharedBytes({
         db,
         projectId,
-        storageKey: attachment.storageKey,
+        storageKey,
         mimeType: attachment.mimeType,
         persistKey: (key) => repository.update(attachmentId, { storageKey: key }),
       });
+      storageKey = reused.storageKey;
+      const { body } = reused;
+
+      if (!(await repository.getById(attachmentId))) {
+        return endProcessing({
+          db,
+          status: 'skipped',
+          reason: 'deleted_during_processing',
+          keys: [attachment.storageKey, storageKey],
+        });
+      }
 
       // Images are cheap to render from the bytes we already hold; Office/CSV go to the queue
-      // so a LibreOffice conversion never blocks this request.
+      // so a LibreOffice conversion never blocks this job.
       if (isThumbnailableMime(attachment.mimeType)) {
         const work = attachment.mimeType.startsWith('image/')
           ? ensureThumbnail({
@@ -170,24 +260,49 @@ export function AttachmentService(db: Db) {
       const text = sanitizeExtractedText(rawText);
 
       if (!text.trim()) {
-        throw new Error(
+        // Empty extraction is deterministic — retrying the same bytes won't find text.
+        throw new UnrecoverableError(
           isAudio ? 'No speech was detected in the audio.' : 'No text could be extracted.',
         );
       }
 
-      await repository.update(attachmentId, {
+      const updated = await repository.update(attachmentId, {
         status: 'ready',
         extractedText: text,
         errorMessage: null,
       });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read the file.';
-      await repository.update(attachmentId, { status: 'failed', errorMessage: message });
-    }
+      if (!updated) {
+        return endProcessing({
+          db,
+          status: 'skipped',
+          reason: 'deleted_during_processing',
+          keys: [attachment.storageKey, storageKey],
+        });
+      }
 
-    return toView(
-      ensureExists(await repository.getById(attachmentId), NotFoundError('Attachment not found.')),
-    );
+      return endProcessing({ db, status: 'ready' });
+    } catch (error) {
+      // Deletion wins: clean up anything this run wrote once the row is gone, without failing
+      // the job. Shared content-addressed bytes survive via the reference check.
+      if (!(await repository.getById(attachmentId))) {
+        return endProcessing({
+          db,
+          status: 'skipped',
+          reason: 'deleted_during_processing',
+          keys: [attachment.storageKey, storageKey],
+        });
+      }
+
+      const message = error instanceof Error ? error.message : 'Could not read the file.';
+      // Deterministic failures (e.g. provider 4xx, no text) won't improve on retry, so BullMQ
+      // stops immediately — mark them failed on this attempt, not only on the last one.
+      if (isFinalAttempt || error instanceof UnrecoverableError) {
+        await repository.update(attachmentId, { status: 'failed', errorMessage: message });
+      }
+      // Mark failed before throwing: a return would complete the job silently, while a throw
+      // lets BullMQ record the failure and retry (or stop now for UnrecoverableError).
+      throw error;
+    }
   }
 
   async function remove({
@@ -212,6 +327,20 @@ export function AttachmentService(db: Db) {
     // The upload may share a content-addressed object with another attachment or a knowledge
     // source; only remove the bytes once nothing else references them.
     await discardUnreferencedObjects({ db, keys: [attachment.storageKey] });
+  }
+
+  /** Unsent attachments for the composer, so returning to the conversation restores them. */
+  async function listDrafts({
+    conversationId,
+    userId,
+  }: {
+    conversationId: string;
+    userId: string;
+  }): Promise<AttachmentType[]> {
+    await conversations.get({ id: conversationId, userId });
+
+    const rows = await repository.listDraftsByConversation({ conversationId, userId });
+    return rows.map(toView);
   }
 
   async function getDownloadUrl({
@@ -362,7 +491,9 @@ export function AttachmentService(db: Db) {
   return {
     createUploadUrl,
     confirm,
+    processAttachment,
     remove,
+    listDrafts,
     getDownloadUrl,
     getFile,
     getPreview,

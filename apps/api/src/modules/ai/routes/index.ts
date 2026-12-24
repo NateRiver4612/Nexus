@@ -8,6 +8,7 @@ import { getAttachmentDownloadUrlRoute } from '../attachments/routes/getDownload
 import { getAttachmentFileRoute } from '../attachments/routes/getFile';
 import { getAttachmentPreviewRoute } from '../attachments/routes/preview';
 import { getAttachmentThumbnailUrlRoute } from '../attachments/routes/getThumbnailUrl';
+import { listAttachmentsRoute } from '../attachments/routes/listAttachments';
 import { deleteAiSuggestionRoute } from './deleteAiSuggestion';
 import { deleteConversationRoute } from './deleteConversation';
 import { getAiRunRoute } from './getAiRun';
@@ -33,6 +34,7 @@ export function aiRoutes() {
       route: createAttachmentUploadUrlRoute.route,
       handler: createAttachmentUploadUrlRoute.handler,
     },
+    { route: listAttachmentsRoute.route, handler: listAttachmentsRoute.handler },
     { route: confirmAttachmentRoute.route, handler: confirmAttachmentRoute.handler },
     { route: deleteAttachmentRoute.route, handler: deleteAttachmentRoute.handler },
     { route: getAttachmentDownloadUrlRoute.route, handler: getAttachmentDownloadUrlRoute.handler },

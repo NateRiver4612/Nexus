@@ -153,6 +153,7 @@ import {
   chatAttachmentsSchema,
   attachmentStatusSchema,
   attachmentSchema,
+  attachmentListSchema,
   attachmentDownloadUrlSchema,
   createAttachmentUploadUrlSchema,
   attachmentUploadUrlResponseSchema,
@@ -217,6 +218,7 @@ export type ChatAttachmentType = z.infer<typeof chatAttachmentSchema>;
 export type ChatAttachmentsType = z.infer<typeof chatAttachmentsSchema>;
 export type AttachmentStatusType = z.infer<typeof attachmentStatusSchema>;
 export type AttachmentType = z.infer<typeof attachmentSchema>;
+export type AttachmentListType = z.infer<typeof attachmentListSchema>;
 export type AttachmentDownloadUrlType = z.infer<typeof attachmentDownloadUrlSchema>;
 export type CreateAttachmentUploadUrlInputType = z.infer<typeof createAttachmentUploadUrlSchema>;
 export type AttachmentUploadUrlResponseType = z.infer<typeof attachmentUploadUrlResponseSchema>;

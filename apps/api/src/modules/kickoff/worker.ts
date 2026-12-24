@@ -120,8 +120,6 @@ export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoff
 
     await KickoffStageRepository(tx).deleteByRunId(runId);
   });
-
-  return plan;
 }
 
 /** Kickoff completion is what advances onboarding; other AI jobs don't touch it. */

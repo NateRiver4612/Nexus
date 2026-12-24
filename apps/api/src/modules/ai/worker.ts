@@ -29,10 +29,12 @@ const AIWorker = () => {
       switch (job.name) {
         case AI_QUEUE_KICKOFF:
           console.log(`[worker] ${AI_QUEUE_KICKOFF} ${job.id} processing.`);
-          return handleKickoffJob({ db, job });
+          await handleKickoffJob({ db, job });
+          return;
         case AI_QUEUE_DELIVERABLE_SUGGESTIONS:
           console.log(`[worker] ${AI_QUEUE_DELIVERABLE_SUGGESTIONS} ${job.id} processing.`);
-          return handleDeliverableSuggestionJob({ db, job });
+          await handleDeliverableSuggestionJob({ db, job });
+          return;
         default:
           throw new Error(`Unknown job type: ${job.name}`);
       }

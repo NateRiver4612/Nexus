@@ -10,36 +10,27 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import type { ArtifactRefType, ChatAttachmentType, DeliverableType } from '@nexus/types';
+import type {
+  ArtifactRefType,
+  ChatAttachmentType,
+  DeliverableType,
+} from '@nexus/types';
 import { Paperclip, Send, Square } from 'lucide-react';
-import { fileSchema } from '@nexus/zod-schemas';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { useGetMessages, useSendMessage, useUploadAttachment } from '@/hooks/useAi';
-import { deleteAttachment } from '@/api/attachments';
+import { useChatAttachments } from '@/hooks/useChatAttachments';
+import { useGetMessages, useSendMessage } from '@/hooks/useAi';
 import { cn } from '@/lib/utils';
 import { ChatMessage, artifactsOf, attachmentsOf, citationsOf, questionsOf } from './ChatMessage';
 import { ChatAttachmentDialog, type ChatAttachmentTarget } from './ChatAttachmentDialog';
-import { ChatAttachmentCardSkeleton, ChatAttachmentChip } from './ChatAttachmentChip';
+import { ChatDraftAttachments } from './ChatDraftAttachments';
 import { ChatSendContext } from './ChatSendContext';
 import { DeliverablePromptStarter, buildDeliverableQuickActions } from './DeliverablePromptStarter';
 
 const ACCEPTED_EXTENSIONS =
   '.pdf,.docx,.xlsx,.csv,.json,.txt,.md,.jpg,.jpeg,.png,.webp,.mp3,.m4a,.wav,.webm,.ogg,.flac';
-
-/** A file being attached to the next message, before it is sent. */
-type DraftAttachment = {
-  key: string;
-  file: File;
-  name: string;
-  mimeType: string;
-  size: number;
-  status: 'uploading' | 'ready' | 'failed';
-  attachmentId?: string;
-  errorMessage?: string;
-};
 
 /** Mount with `key={conversationId}` so streaming state never leaks between threads. */
 function ChatPanelImpl({
@@ -68,10 +59,10 @@ function ChatPanelImpl({
     conversationId,
     onArtifactCreated: onOpenArtifact,
   });
-  const uploadAttachment = useUploadAttachment(conversationId);
+  const { attachments, isUploading, readyAttachments, addFiles, removeAttachment, clear } =
+    useChatAttachments(conversationId);
 
   const [draft, setDraft] = useState('');
-  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<ChatAttachmentTarget | null>(null);
 
@@ -82,7 +73,6 @@ function ChatPanelImpl({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messages = data?.messages ?? [];
 
-  const isUploading = attachments.some((attachment) => attachment.status === 'uploading');
   const quickActions = deliverable ? buildDeliverableQuickActions(deliverable) : [];
 
   const chatSend = useMemo(
@@ -135,75 +125,9 @@ function ChatPanelImpl({
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [messages.length, pending?.text, error]);
 
-  const updateAttachment = (key: string, patch: Partial<DraftAttachment>) =>
-    setAttachments((current) =>
-      current.map((attachment) =>
-        attachment.key === key ? { ...attachment, ...patch } : attachment,
-      ),
-    );
-
   // The dialog needs the thread id, which sent-message metadata doesn't carry.
   const openSentAttachment = (attachment: ChatAttachmentType) =>
     setPreviewAttachment({ conversationId, ...attachment });
-
-  const removeAttachment = (attachment: DraftAttachment) => {
-    setAttachments((current) => current.filter((entry) => entry.key !== attachment.key));
-
-    // A ready/failed upload already has a server row (and maybe an S3 object); clean it up.
-    if (attachment.attachmentId) {
-      void deleteAttachment(conversationId, attachment.attachmentId).catch(() => undefined);
-    }
-  };
-
-  const addFiles = (files: FileList | File[]) => {
-    const incoming = Array.from(files);
-    if (incoming.length === 0) return;
-
-    const entries: DraftAttachment[] = incoming.map((file) => {
-      const base = {
-        key: crypto.randomUUID(),
-        file,
-        name: file.name,
-        mimeType: file.type,
-        size: file.size,
-      };
-
-      const parsed = fileSchema.safeParse(file);
-      if (!parsed.success) {
-        return {
-          ...base,
-          status: 'failed',
-          errorMessage: parsed.error.issues[0]?.message ?? 'Unsupported file.',
-        };
-      }
-      return { ...base, status: 'uploading' };
-    });
-
-    setAttachments((current) => [...current, ...entries]);
-
-    // Valid files upload immediately; the chip flips to ready/failed when the server confirms.
-    for (const entry of entries) {
-      if (entry.status !== 'uploading') continue;
-
-      uploadAttachment(entry.file, (attachmentId) => updateAttachment(entry.key, { attachmentId }))
-        .then((result) => {
-          if (result.status === 'ready') {
-            updateAttachment(entry.key, { status: 'ready', attachmentId: result.id });
-          } else {
-            updateAttachment(entry.key, {
-              status: 'failed',
-              errorMessage: result.errorMessage ?? 'Could not read the file.',
-            });
-          }
-        })
-        .catch((uploadError) =>
-          updateAttachment(entry.key, {
-            status: 'failed',
-            errorMessage: uploadError instanceof Error ? uploadError.message : 'Upload failed.',
-          }),
-        );
-    }
-  };
 
   const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) addFiles(event.target.files);
@@ -220,19 +144,10 @@ function ChatPanelImpl({
     const content = draft.trim();
     if (!content || isStreaming || isUploading) return;
 
-    const ready = attachments
-      .filter((attachment) => attachment.status === 'ready' && attachment.attachmentId)
-      .map((attachment) => ({
-        id: attachment.attachmentId as string,
-        name: attachment.name,
-        mimeType: attachment.mimeType,
-        size: attachment.size,
-      }));
-
     setDraft('');
-    setAttachments([]);
+    clear();
     stickToBottom.current = true;
-    void send(content, ready);
+    void send(content, readyAttachments);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -346,45 +261,21 @@ function ChatPanelImpl({
       </ChatSendContext.Provider>
 
       <div className="border-t border-border p-3">
-        {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {attachments.map((attachment) => {
-              if (attachment.status === 'uploading') {
-                return <ChatAttachmentCardSkeleton key={attachment.key} />;
-              }
-
-              const attachmentId = attachment.attachmentId;
-              const canPreview = attachment.status === 'ready' && attachmentId !== undefined;
-
-              return (
-                <ChatAttachmentChip
-                  key={attachment.key}
-                  conversationId={conversationId}
-                  attachmentId={attachmentId}
-                  file={attachment.file}
-                  name={attachment.name}
-                  mimeType={attachment.mimeType}
-                  size={attachment.size}
-                  status={attachment.status}
-                  errorMessage={attachment.errorMessage}
-                  onOpen={
-                    canPreview
-                      ? () =>
-                          setPreviewAttachment({
-                            conversationId,
-                            id: attachmentId,
-                            name: attachment.name,
-                            mimeType: attachment.mimeType,
-                            size: attachment.size,
-                          })
-                      : undefined
-                  }
-                  onRemove={() => removeAttachment(attachment)}
-                />
-              );
-            })}
-          </div>
-        )}
+        <ChatDraftAttachments
+          conversationId={conversationId}
+          attachments={attachments}
+          onOpen={(attachment) => {
+            if (!attachment.attachmentId) return;
+            setPreviewAttachment({
+              conversationId,
+              id: attachment.attachmentId,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: attachment.size,
+            });
+          }}
+          onRemove={removeAttachment}
+        />
 
         {quickActions.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-1.5">

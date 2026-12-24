@@ -98,6 +98,11 @@ export const messageKeys = {
   list: (conversationId: string) => ['ai', 'messages', conversationId] as const,
 };
 
+export const attachmentKeys = {
+  all: ['attachments'] as const,
+  drafts: (conversationId: string) => ['attachments', 'drafts', conversationId] as const,
+};
+
 export const thumbnailKeys = {
   all: ['thumbnails'] as const,
   knowledge: (projectId: string, sourceId: string) =>
@@ -106,4 +111,14 @@ export const thumbnailKeys = {
     ['thumbnails', 'attachment', conversationId, attachmentId] as const,
   artifact: (artifactId: string, version?: number) =>
     ['thumbnails', 'artifact', artifactId, version ?? null] as const,
+};
+
+export const filePreviewKeys = {
+  all: ['file-previews'] as const,
+  attachment: (conversationId: string, attachmentId: string, mimeType: string) =>
+    ['file-previews', 'attachment', conversationId, attachmentId, mimeType] as const,
+  artifact: (artifactId: string, version: number | undefined, mimeType: string) =>
+    ['file-previews', 'artifact', artifactId, version ?? null, mimeType] as const,
+  knowledge: (projectId: string, sourceId: string, mimeType: string) =>
+    ['file-previews', 'knowledge', projectId, sourceId, mimeType] as const,
 };

@@ -61,7 +61,7 @@ const ResearchWorker = () => {
             outputTokens: research.usage?.completion_tokens ?? 0,
           })
           .where(eq(aiRuns.id, runId));
-        return research;
+        return;
       }
 
       await db
@@ -74,8 +74,6 @@ const ResearchWorker = () => {
           outputTokens: research.usage?.completion_tokens ?? 0,
         })
         .where(eq(aiRuns.id, runId));
-
-      return research;
     },
     {
       connection: getRedis(),
