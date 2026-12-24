@@ -15,6 +15,9 @@ import {
 import { createDetailQueryHook } from './createQuery';
 import { attachmentKeys } from './queryKeys';
 
+// Poll quickly right after an upload, then back off while a slow file is still processing.
+const DRAFT_POLL_FAST_MS = 500;
+const DRAFT_POLL_FAST_COUNT = 10;
 const DRAFT_POLL_MS = 2000;
 
 /** A file being attached to the next message, before it is sent. */
@@ -106,10 +109,14 @@ export function useChatAttachments(conversationId: string) {
   const draftsQuery = useGetConversationAttachments({
     variables: conversationId,
     options: {
-      refetchInterval: (query) =>
-        query.state.data?.some((attachment) => attachment.status === 'processing')
-          ? DRAFT_POLL_MS
-          : false,
+      refetchInterval: (query) => {
+        if (!query.state.data?.some((attachment) => attachment.status === 'processing')) {
+          return false;
+        }
+        return query.state.dataUpdateCount < DRAFT_POLL_FAST_COUNT
+          ? DRAFT_POLL_FAST_MS
+          : DRAFT_POLL_MS;
+      },
     },
   });
   const drafts = draftsQuery.data;

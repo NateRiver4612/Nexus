@@ -39,7 +39,7 @@ const AttachmentWorker = () => {
           throw new Error(`Unknown job type: ${job.name}`);
       }
     },
-    { connection: getRedis(), concurrency: 2 },
+    { connection: getRedis(), concurrency: 4 },
   );
 
   attachmentWorker.on('completed', onComplete);

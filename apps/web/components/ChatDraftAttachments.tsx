@@ -40,7 +40,7 @@ export const ChatDraftAttachments = ({
             name={attachment.name}
             mimeType={attachment.mimeType}
             size={attachment.size}
-            status={attachment.status === 'processing' ? 'uploading' : attachment.status}
+            status={attachment.status}
             errorMessage={attachment.errorMessage}
             onOpen={canPreview ? () => onOpen(attachment) : undefined}
             onRemove={() => onRemove(attachment)}

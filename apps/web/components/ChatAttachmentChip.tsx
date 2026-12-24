@@ -18,7 +18,7 @@ type ChatAttachmentChipProps = {
   mimeType: string;
   size: number;
   /** Draft state; omit for a file already attached to a sent message. */
-  status?: 'uploading' | 'ready' | 'failed';
+  status?: 'uploading' | 'processing' | 'ready' | 'failed';
   errorMessage?: string | null;
   /** Needed to play/download the file before it is attached to a sent message. */
   conversationId?: string;
@@ -77,6 +77,7 @@ export const ChatAttachmentChip = ({
 
   const isAudio = isAudioMime(mimeType) && status !== 'failed';
   const isThumbnailable = isThumbnailableMime(mimeType) && status !== 'failed';
+  // Processing already has a server row, and the thumbnail may be ready before extraction.
   const canLoadThumbnail =
     Boolean(conversationId && attachmentId) && status !== 'uploading' && status !== 'failed';
   const thumbnail = useThumbnailUrl({
@@ -100,9 +101,11 @@ export const ChatAttachmentChip = ({
   const detail =
     status === 'uploading'
       ? 'Uploading…'
-      : status === 'failed'
-        ? (errorMessage ?? 'Could not read the file.')
-        : formatBytes(size);
+      : status === 'processing'
+        ? 'Processing…'
+        : status === 'failed'
+          ? (errorMessage ?? 'Could not read the file.')
+          : formatBytes(size);
 
   const download = async () => {
     if (!conversationId || !attachmentId || downloading) return;
@@ -220,7 +223,7 @@ export const ChatAttachmentChip = ({
           <span className="w-fit rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
             {extensionOf({ name, mimeType })}
           </span>
-          {status === 'uploading' && (
+          {(status === 'uploading' || status === 'processing') && (
             <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
           )}
         </span>
