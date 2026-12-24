@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   BookOpen,
   CalendarClock,
@@ -194,18 +194,25 @@ export const SearchDialog = ({
   const isSearching =
     isLoading || (debouncedQuery.length > 0 && isPlaceholderData && visible.length === 0);
   const actions = MODE_ACTIONS[mode];
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const cycleTab = (direction: 1 | -1) => {
-    setActiveTab((current) => {
-      const index = tabs.indexOf(current);
-      return tabs[(index + direction + tabs.length) % tabs.length] ?? 'all';
-    });
+  const selectTabAt = (index: number, direction: 1 | -1) => {
+    const nextIndex = (index + direction + tabs.length) % tabs.length;
+    const nextTab = tabs[nextIndex];
+    if (!nextTab) return;
+
+    setActiveTab(nextTab);
+    tabRefs.current[nextIndex]?.focus();
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    cycleTab(event.key === 'ArrowRight' ? 1 : -1);
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      selectTabAt(index, event.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    // cmdk listens for Enter at the root and would open the highlighted result.
+    if (event.key === 'Enter') event.stopPropagation();
   };
 
   const selectResult = (result: SearchResultType) => {
@@ -223,7 +230,6 @@ export const SearchDialog = ({
       <DialogContent
         className="max-h-[85vh] max-w-2xl min-w-0 overflow-hidden rounded-card"
         contentClassName="flex flex-col gap-0 p-0 sm:p-0"
-        onKeyDown={handleKeyDown}
         aria-describedby={undefined}
       >
         <DialogTitle className="sr-only">Search</DialogTitle>
@@ -252,15 +258,18 @@ export const SearchDialog = ({
           </div>
 
           <div className="no-scrollbar mt-3 flex shrink-0 items-center gap-1 overflow-x-auto px-4">
-            {tabs.map((tab) => {
+            {tabs.map((tab, index) => {
               const active = tab === activeTab;
 
               return (
                 <button
                   key={tab}
+                  ref={(element) => {
+                    tabRefs.current[index] = element;
+                  }}
                   type="button"
-                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setActiveTab(tab)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
                   aria-pressed={active}
                   className={cn(
                     'h-8 shrink-0 rounded-pill px-3 text-xs font-semibold transition-colors',

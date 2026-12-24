@@ -30,7 +30,7 @@ export const CommandList = ({
 }: ComponentProps<typeof CommandPrimitive.List>) => {
   return (
     <CommandPrimitive.List
-      className={cn('max-h-[min(60vh,420px)] overflow-y-auto overflow-x-hidden p-2', className)}
+      className={cn('max-h-[min(60vh,420px)] overflow-y-auto overflow-x-hidden pl-2', className)}
       {...props}
     />
   );

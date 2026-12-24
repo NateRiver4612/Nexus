@@ -9,8 +9,10 @@ const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : us
 
 type AnimatedHeightProps = {
   children: ReactNode;
-  /** Carries the height cap (`max-h-*`), border, and spacing for the scroll container. */
+  /** Carries the height cap (`max-h-*`), border, and visual styles for the scroll container. */
   className?: string;
+  /** Layout and padding for the inner content wrapper. */
+  contentClassName?: string;
 };
 
 /**
@@ -18,7 +20,7 @@ type AnimatedHeightProps = {
  * state to results). The inner `flow-root` contains child margins so `scrollHeight` is
  * the true height; `className` supplies the cap for long content, which then scrolls.
  */
-export const AnimatedHeight = ({ children, className }: AnimatedHeightProps) => {
+export const AnimatedHeight = ({ children, className, contentClassName }: AnimatedHeightProps) => {
   const outerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number>();
@@ -29,13 +31,18 @@ export const AnimatedHeight = ({ children, className }: AnimatedHeightProps) => 
     if (!outer || !content) return;
 
     const update = () => {
+      const style = getComputedStyle(outer);
+      // Outer padding/border are part of the box `height` controls, but not `scrollHeight`.
+      const verticalChrome =
+        Number.parseFloat(style.borderTopWidth) +
+        Number.parseFloat(style.borderBottomWidth) +
+        Number.parseFloat(style.paddingTop) +
+        Number.parseFloat(style.paddingBottom);
       // Clamp to the element's own max-height so the transition animates between the
       // visible heights, not from a huge content height that is clipped anyway.
-      const maxHeight = Number.parseFloat(getComputedStyle(outer).maxHeight);
-      const next = Number.isFinite(maxHeight)
-        ? Math.min(content.scrollHeight, maxHeight)
-        : content.scrollHeight;
-      setHeight(next);
+      const maxHeight = Number.parseFloat(style.maxHeight);
+      const next = content.scrollHeight + verticalChrome;
+      setHeight(Number.isFinite(maxHeight) ? Math.min(next, maxHeight) : next);
     };
 
     update();
@@ -58,7 +65,7 @@ export const AnimatedHeight = ({ children, className }: AnimatedHeightProps) => 
       )}
       style={height === undefined ? undefined : { height }}
     >
-      <div ref={contentRef} className="flow-root">
+      <div ref={contentRef} className={cn('flow-root', contentClassName)}>
         {children}
       </div>
     </div>
