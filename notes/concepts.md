@@ -365,7 +365,9 @@ responsive while doing AI-scale processing.
 ## 9. Worker concurrency and distributed job locks
 
 **Concept** — Each worker declares how many jobs it runs at once, and BullMQ holds a per-job lock for
-`lockDuration`. A stalled worker's lock can be recovered, so jobs are neither lost nor double-run.
+`lockDuration`. A stalled worker's lock can be recovered, so jobs are neither lost nor double-run. The
+lock only controls who runs the job, though — when BullMQ gives up on a crashed or stalled job, it fails
+it outside the processor, so the worker's `failed` listener has to set the final DB status.
 
 **Where** — `apps/api/src/modules/knowledge/worker.ts`, `apps/api/src/modules/research/worker.ts`,
 `apps/api/src/modules/ai/worker.ts`.
@@ -374,6 +376,11 @@ responsive while doing AI-scale processing.
 
 **Example** — Three knowledge sources arrive together; the worker processes three at a time. If a worker
 crashes mid-ingestion, the lock expires and another worker resumes the job (see #11 for resume state).
+Picture a source stuck on `processing` after the worker crashed: after the last stalled retry, BullMQ gives
+up on the job, and nothing inside `processSource` ever runs to tell the row it's done. The worker's
+`failed` listener catches that and switches the source to `failed`, so the page stops spinning. Earlier
+retries leave it `processing` for the next try, and a late failure can't overwrite a source that already
+made it to `ready`.
 
 **Code**
 
@@ -385,10 +392,30 @@ new Worker(KNOWLEDGE_QUEUE, handler, {
 ```
 
 _`apps/api/src/modules/knowledge/worker.ts:30`; `lockDuration` for long AI jobs:
-`apps/api/src/modules/research/worker.ts:83` and `apps/api/src/modules/ai/worker.ts:43` (5 minutes)._
+`apps/api/src/modules/research/worker.ts:81` and `apps/api/src/modules/ai/worker.ts:58` (5 minutes)._
 
-**Why it matters** — Concurrency is a throughput knob, while the lock is a correctness guarantee. Tuning
-one without the other either starves the queue or duplicates work.
+```ts
+// apps/api/src/modules/knowledge/worker.ts
+knowledgeWorker.on('failed', async (job, err) => {
+  if (!job) return;
+  const maxAttempts = job.opts.attempts ?? 1;
+  const finalAttempt = job.attemptsMade >= maxAttempts || err instanceof UnrecoverableError;
+  if (!finalAttempt) return;
+
+  await knowledgeService.markSourceFailed({
+    sourceId: job.data.sourceId,
+    errorMessage: err.message,
+  });
+});
+```
+
+_`apps/api/src/modules/knowledge/worker.ts:34-46`; the failed handler calls `markSourceFailed`
+(`apps/api/src/modules/knowledge/service.ts:433-441`), which updates only a still-`processing` row
+(`apps/api/src/modules/knowledge/repository.ts:73-80`)._
+
+**Why it matters** — Concurrency is a throughput knob, while the lock is a correctness guarantee. But the
+lock only stops two workers from running the same job at once; the failed listener is what keeps the
+database honest when BullMQ gives up on the job and no worker is running it anymore.
 
 ---
 

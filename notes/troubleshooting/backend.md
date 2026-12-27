@@ -45,6 +45,27 @@ A missing language can't be fixed by retrying, so it's classified unrecoverable 
 `withUnrecoverable`; `YoutubeTranscriptTooManyRequestsError` stays retryable so rate limits
 recover on backoff.
 
+## Knowledge ingestion → source stuck in processing
+
+### Symptom
+
+A source stayed `processing` after a worker crash; the page kept polling and never showed `failed`.
+
+### Root cause & fix
+
+`processSource` only wrote `failed` in its own catch. When BullMQ gave up on a crashed or stalled
+job, it failed the job outside `processSource`, and the worker's `failed` listener only logged — so
+the row never changed. The listener now checks if this was the last try (out of attempts, or an
+`UnrecoverableError`, which is how BullMQ reports a stalled job that ran out of retries) and calls
+`markSourceFailed`. That update only touches rows still `processing`, so a late failure can't
+overwrite `ready`, and earlier retries keep the row `processing` for the next try. No SSE needed —
+the page's existing poll sees `failed`.
+
+### Verify
+
+`bun run typecheck` and `bun test src/modules/knowledge` pass. There is no worker-event test
+harness, so the final/non-final and stalled-limit branches were checked by reading.
+
 ## Thumbnails → spreadsheets
 
 ### Symptom
