@@ -48,8 +48,7 @@ async function endProcessing({
   keys = [],
   ...outcome
 }: { db: Db; keys?: string[] } & (
-  | { status: 'ready' }
-  | { status: 'skipped'; reason: SkipReason }
+  { status: 'ready' } | { status: 'skipped'; reason: SkipReason }
 )): Promise<AttachmentProcessOutcome> {
   if (keys.length > 0) await discardUnreferencedObjects({ db, keys });
   return outcome.status === 'ready'

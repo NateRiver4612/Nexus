@@ -2,7 +2,7 @@ import type { Job } from 'bullmq';
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import { eq } from 'drizzle-orm';
 
-import { aiRuns, projectOnboarding, type AiRunStageResult, type Db } from '@nexus/db';
+import { aiRuns, type AiRunStageResult, type Db } from '@nexus/db';
 import { kickoffMilestonesSchema, kickoffSummarySchema } from '@nexus/zod-schemas';
 
 import { AIRepository } from '../ai/repository';
@@ -129,16 +129,4 @@ export async function handleKickoffJob({
 
     await KickoffStageRepository(tx).deleteByRunId(runId);
   });
-}
-
-/** Kickoff completion is what advances onboarding; other AI jobs don't touch it. */
-export async function advanceKickoffOnComplete({ db, job }: { db: Db; job: Job<AIKickoffJob> }) {
-  await db
-    .update(projectOnboarding)
-    .set({
-      aiRun: job.data.jobId,
-      status: 'submitted',
-      updatedAt: new Date(),
-    })
-    .where(eq(projectOnboarding.id, job.data.onboardingId));
 }

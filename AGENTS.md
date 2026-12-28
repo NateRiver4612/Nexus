@@ -104,3 +104,20 @@ If writing a custom script or skill whose output is read back by the agent itsel
 `docs/product-blueprint.md`, `product-identity.md`, `ai-architecture.md`, `backend-architecture.md`, `system-design.md`, `database-schemas.md`, `frontend-architecture.md`, `tech-stack.md`, `development-plan.md`, `knowledge-sources.md`
 
 Human-facing notes live in `notes/`: `concepts.md` (system-design concept catalog with code examples) and `troubleshooting/` (post-commit writeups split into `backend.md`, `frontend.md`, and `ai.md`).
+
+### Notes (`notes/`)
+
+Notes are for humans — write them like you're telling a teammate what happened, not writing a spec.
+
+- Technical terms are fine when defining the **Concept** — keep that part accurate, and keep the
+  real terms (e.g. snapshot, row lock, `READ COMMITTED`). Explain what they mean instead of
+  replacing them with softer words.
+- Explain the mechanism behind the outcome, not just the outcome. When the behaviour comes from the
+  engine (Postgres isolation/locking, BullMQ job lifecycle), name the real concept, spell out how
+  it works in plain words, and link the primary doc/source.
+- When explaining, use conversational, casual language: short sentences, everyday words, like
+  you're talking it through with someone. No jargon dump, no lecture.
+- The **Example** should be a small real-world scenario that shows why the idea matters — not a
+  code walkthrough or a restatement of the implementation.
+- Troubleshooting entries tell the story simply: what someone noticed, what was actually going
+  on, what changed, and how it was checked.

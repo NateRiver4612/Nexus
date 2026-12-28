@@ -12,7 +12,7 @@ import {
   AI_QUEUE_KICKOFF,
   type AIKickoffJob,
 } from './queues';
-import { advanceKickoffOnComplete, handleKickoffJob } from '../kickoff/worker';
+import { handleKickoffJob } from '../kickoff/worker';
 import { handleDeliverableSuggestionJob } from '../deliverables/worker';
 import { isAiRunLeaseHeld, withAiRunLease } from './aiRunLease';
 
@@ -71,22 +71,7 @@ const AIWorker = () => {
     },
   );
 
-  worker.on('completed', async (job) => {
-    // Only kickoff advances onboarding; the deliverable-suggestion job is a
-    // side workflow that writes its own rows.
-    if (job.name === AI_QUEUE_KICKOFF) {
-      const [run] = await db
-        .select({ status: aiRuns.status })
-        .from(aiRuns)
-        .where(eq(aiRuns.id, job.data.jobId))
-        .limit(1);
-      // A skipped duplicate can still complete its job after the run failed/was superseded; only
-      // a completed run may advance onboarding.
-      if (run?.status === 'completed') await advanceKickoffOnComplete({ db, job });
-    }
-
-    onComplete(job);
-  });
+  worker.on('completed', (job) => onComplete(job));
   worker.on('failed', async (job, err) => {
     if (!job) return;
 
