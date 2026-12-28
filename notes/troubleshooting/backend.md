@@ -116,6 +116,57 @@ stored chunks, not duplicate provider work.
 [PostgreSQL 13.2 Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED);
 [PostgreSQL executor README — EvalPlanQual](https://github.com/postgres/postgres/blob/master/src/backend/executor/README#evalplanqual-read-committed-update-checking).
 
+## AI runs → duplicate delivery after a stall
+
+### Symptom
+
+A stalled AI run sometimes ran twice: two LLM calls, so double token spend, and both attempts wrote
+`ai_runs` — last write wins, so one result vanished. A stale failure could also flip a finished run
+back to `failed`, or a skipped duplicate could advance onboarding.
+
+### Root cause
+
+BullMQ's job lock is a Redis key with a TTL (`lockDuration`, 5 minutes for the AI worker) that the
+worker renews while the job runs. The renewal timer lives in the worker's own event loop, so if that
+loop is starved past the TTL, the lock expires and BullMQ marks the job **stalled** — it moves the job
+back to waiting, and another attempt can start it while the first callback is still running. `jobId`
+doesn't help here because dedupe only applies to `queue.add`, not to a re-queued stalled job.
+
+With no per-run guard, both attempts set `ai_runs` to `processing`, both call the LLM, and both write
+the final result; whichever finishes last wins.
+
+### Fix
+
+A second, longer-lived Redis lease per run (`lock:ai-run:<runId>`, 15-minute TTL, 30-minute max hold)
+in `modules/ai/aiRunLease.ts`, built on the generic lease in `redis-lock.ts` (`SET token NX PX ttl`,
+token-checked renew/release). A second attempt waits while the lease is held (or takes over after the
+TTL if the holder died), re-checks `ai_runs`, and skips if the run is already `completed`/`failed`.
+
+Before terminal writes, `lease.transaction` opens the DB transaction and first checks the Redis token
+is still ours; if not it throws `AiRunLeaseLostError` and writes nothing. Kickoff's final update and the
+deliverable write/fallback go through it (deliverables rethrows the lease error so fallback can't
+overwrite the new owner). Failed/completed event handlers also ignore stale attempts: a failure handler
+skips when another attempt holds the lease or the run is already `completed`, and onboarding only
+advances when the run is `completed`.
+
+### Verify
+
+`bun run typecheck` and `bun test` pass (includes the 7 `redisLock` tests for acquire/release/loss
+ownership). No forced-stall integration harness — the lease wait/skip and fence flow was checked by
+reading and against the BullMQ/Redis docs. See §28 in `notes/concepts.md` for the full mechanics.
+
+### Tradeoff
+
+Lease renewal also runs on the same event loop, so a freeze past the 15-minute TTL can still expire the
+lease and allow a duplicate provider call; the fence stops the stale write, not the extra spend.
+Waiters occupy a worker slot. The research queue isn't wrapped yet, and there's no periodic reconciler.
+
+### Sources
+
+[BullMQ — Stalled Jobs](https://docs.bullmq.io/guide/workers/stalled-jobs);
+[BullMQ — Job IDs](https://docs.bullmq.io/guide/jobs/job-ids);
+[Redis — Distributed Locks](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/).
+
 ## Thumbnails → spreadsheets
 
 ### Symptom

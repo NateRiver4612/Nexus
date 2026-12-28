@@ -11,6 +11,7 @@ import type { AIKickoffJob } from '../ai/queues';
 import { toProjectCategory } from '../../helpers';
 import { buildKnowledgeContext, buildKnowledgeQuery } from '../kickoff/context';
 import { generateDeliverableSuggestions, type DeliverableSuggestionItem } from './generate';
+import { AiRunLeaseLostError, type AiRunLease } from '../ai/aiRunLease';
 
 /**
  * Persists one deliverable-suggestion run: replaces the project's generated deliverables,
@@ -22,7 +23,6 @@ import { generateDeliverableSuggestions, type DeliverableSuggestionItem } from '
  * overwrite the newer state.
  */
 async function writeProjectDeliverables({
-  db,
   runId,
   projectId,
   onboardingId,
@@ -31,8 +31,8 @@ async function writeProjectDeliverables({
   usage,
   status,
   errorMessage,
+  lease,
 }: {
-  db: Db;
   runId: string;
   projectId: string;
   onboardingId: string;
@@ -41,8 +41,9 @@ async function writeProjectDeliverables({
   usage?: CompletionUsage;
   status: 'completed' | 'failed';
   errorMessage?: string;
+  lease: AiRunLease;
 }) {
-  return db.transaction(async (tx) => {
+  return lease.transaction(async (tx) => {
     const [onboarding] = await tx
       .select({
         deliverableRun: projectOnboarding.deliverableRun,
@@ -110,9 +111,11 @@ async function writeProjectDeliverables({
 export async function handleDeliverableSuggestionJob({
   db,
   job,
+  lease,
 }: {
   db: Db;
   job: Job<AIKickoffJob>;
+  lease: AiRunLease;
 }) {
   const { jobId: runId, projectId, onboardingId, data: stepData } = job.data;
 
@@ -136,7 +139,6 @@ export async function handleDeliverableSuggestionJob({
     });
 
     await writeProjectDeliverables({
-      db,
       runId,
       projectId,
       onboardingId,
@@ -144,15 +146,18 @@ export async function handleDeliverableSuggestionJob({
       items,
       usage,
       status: 'completed',
+      lease,
     });
   } catch (error) {
+    // A lost lease means another attempt owns the run; never write a fallback over it.
+    if (error instanceof AiRunLeaseLostError) throw error;
+
     const message = error instanceof Error ? error.message : String(error);
     const items = DELIVERABLE_FALLBACKS.filter(
       (item) => item.category === category,
     ) as DeliverableSuggestionItem[];
 
     await writeProjectDeliverables({
-      db,
       runId,
       projectId,
       onboardingId,
@@ -160,6 +165,7 @@ export async function handleDeliverableSuggestionJob({
       items,
       status: 'failed',
       errorMessage: message,
+      lease,
     });
 
     throw new UnrecoverableError(`Deliverable suggestion failed: ${message}`);

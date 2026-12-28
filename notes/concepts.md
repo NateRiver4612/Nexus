@@ -38,6 +38,8 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 
 **Database internals** 27. [Transaction isolation: READ COMMITTED and EvalPlanQual](#27-transaction-isolation-read-committed-and-evalplanqual)
 
+**Worker coordination** 28. [Single-flight AI runs with a Redis lease](#28-single-flight-ai-runs-with-a-redis-lease)
+
 ---
 
 ## 1. Modular monolith with layered modules
@@ -400,9 +402,14 @@ responsive while doing AI-scale processing.
 ## 9. Worker concurrency and distributed job locks
 
 **Concept** — Each worker declares how many jobs it runs at once, and BullMQ holds a per-job lock for
-`lockDuration`. A stalled worker's lock can be recovered, so jobs are neither lost nor double-run. The
-lock only controls who runs the job, though — when BullMQ gives up on a crashed or stalled job, it fails
-it outside the processor, so the worker's `failed` listener has to set the final DB status.
+`lockDuration`. If a worker dies, the lock expires and the job is retried instead of lost. The lock only
+controls who runs the job, though — when BullMQ gives up on a crashed or stalled job, it fails it
+outside the processor, so the worker's `failed` listener has to set the final DB status.
+
+The job lock is renewed from the worker's own event loop. If CPU work starves that loop past
+`lockDuration`, renewal can be missed and BullMQ marks the job **stalled**, moves it back to waiting,
+and another attempt can start it while the first callback is still running — see #28 for the per-run
+lease that stops an AI run from double-running in that case.
 
 **Where** — `apps/api/src/modules/knowledge/worker.ts`, `apps/api/src/modules/research/worker.ts`,
 `apps/api/src/modules/ai/worker.ts`.
@@ -984,8 +991,8 @@ mutating the project.
 
 **Concept** — A writer records the version token it read and applies its write only if the stored token
 still matches; otherwise the write is rejected. This is not BullMQ's `lockDuration` — that lock only
-guarantees one worker owns the job. Here the concern is newer data, so no DB row lock is held while the
-multi-minute LLM call runs.
+guarantees one worker owns the job while it can renew it (see #28). Here the concern is newer data, so
+no DB row lock is held while the multi-minute LLM call runs.
 
 **Where** — Deliverable-suggestion run writing back to onboarding.
 
@@ -1210,3 +1217,93 @@ they ran one after another — the isolation level decides what each statement c
 **Sources** — [PostgreSQL 13.2 Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)
 (Read Committed snapshot, row wait and re-check rules); [PostgreSQL 13.3 Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html);
 [PostgreSQL executor README — EvalPlanQual](https://github.com/postgres/postgres/blob/master/src/backend/executor/README#evalplanqual-read-committed-update-checking).
+
+---
+
+## 28. Single-flight AI runs with a Redis lease
+
+**Concept** — BullMQ protects a job with a **job lock**: a Redis key with a TTL (`lockDuration`) that
+the worker tries to renew while the job runs. The renewal is a timer in the same process, so if the
+event loop is blocked past the TTL, the lock can expire. BullMQ then treats the job as **stalled**,
+moves it back to waiting, and another attempt can start the same job while the first callback is still
+running. A `jobId` doesn't stop this: job-id dedupe only runs when a job is added (`queue.add`), not
+when a stalled job is re-queued.
+
+For AI runs that cost real money, the AI queue adds a second, longer-lived **per-run lease** in Redis
+(`lock:ai-run:<runId>`): only one attempt at a time may work on an `ai_runs` row. It's a lease, not a
+plain mutex: `SET key token NX PX ttl` takes it atomically, the random token identifies the owner, and
+renew/release are small Lua scripts that check the token first. The TTL is what frees the lease if the
+holder dies. Redis's own lock docs warn not to trust a lease forever for a slow process and recommend a
+**fencing** check at the resource — here that is `lease.transaction`, which verifies the token right
+before the terminal DB write.
+
+**Where** — `apps/api/src/redis-lock.ts` (generic lease primitive), `apps/api/src/modules/ai/aiRunLease.ts`
+(`withAiRunLease`), `apps/api/src/modules/ai/worker.ts`; terminal writes in
+`apps/api/src/modules/kickoff/worker.ts` and `apps/api/src/modules/deliverables/worker.ts`.
+
+**Maps to** — Builds on the BullMQ job lock in #9 and the Redis lock pattern in #26; protects the
+`ai_runs` lifecycle in #19 and #24 (a lease fence is not optimistic versioning — it only says who may
+write now).
+
+**Example** — A is running a kickoff run for `R`; its BullMQ job lock expires while the event loop is
+blocked (5-minute `lockDuration`). BullMQ marks the job stalled and gives it to B while A's callback is
+still alive.
+
+```
+A holds lock:ai-run:R (15m TTL, renewed), so B gets "busy".
+B checks ai_runs: still processing → waits 1s and checks again.
+A unblocks, finishes the LLM call, runs its final write inside lease.transaction:
+the Redis token still belongs to A → writes ai_runs = completed → commits.
+A's handler returns → the lease is released.
+B takes the lease, re-checks ai_runs → completed → skips without calling the LLM.
+```
+
+If A really crashed: renewal stops, the lease expires after its TTL, and B takes over. If A was frozen
+past the 15-minute TTL, B takes over; when A later wakes, `lease.transaction` finds the token is gone
+and throws `AiRunLeaseLostError`, so A writes nothing. (A may still have paid for an LLM call in that
+extreme case.)
+
+**Code**
+
+```ts
+// apps/api/src/redis-lock.ts
+const result = await getRedis().set(key, token, 'PX', ttlMs, 'NX');
+if (result !== 'OK') return notAcquiredLease;
+// release and renew run only when the stored token is still ours:
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
+```
+
+```ts
+// apps/api/src/modules/ai/aiRunLease.ts
+const assertHeld = async () => {
+  if (!(await lease.isHeld())) throw new AiRunLeaseLostError();
+};
+const session: AiRunLease = {
+  transaction: (write) =>
+    db.transaction(async (tx) => {
+      await assertHeld();
+      return write(tx);
+    }),
+};
+// if the lease is busy, poll until it is free or ai_runs is terminal (completed/failed)
+```
+
+_`apps/api/src/redis-lock.ts:88-150` (acquire/renew/release/`isHeld`, Lua at `:21-55`);
+`apps/api/src/modules/ai/aiRunLease.ts:73-108` (TTL constants at `:7-14`, types at `:20-31`); lease-wrapped
+dispatch at `apps/api/src/modules/ai/worker.ts:31-65`; failed/completed guards at `:74-135`; terminal
+writes at `apps/api/src/modules/kickoff/worker.ts:117` and `apps/api/src/modules/deliverables/worker.ts:46,153`._
+
+**Trade-offs** — The lease TTL is 15 minutes (above BullMQ's 5-minute job lock) and renewal stops after
+30 minutes. Renewal uses the same event loop, so a freeze past the TTL can still expire the lease; the
+fence then blocks the stale write, but a duplicate provider call may already have happened. A waiting
+attempt occupies a worker slot while it polls. A longer TTL means slower takeover after a real crash;
+a shorter one means overlap sooner. Single-instance Redis has the usual failover caveat noted in the
+Redis lock docs.
+
+**Why it matters** — A job lock lets a healthy worker prove it still owns a job; it can't help a worker
+that is too busy to renew it. A separate per-run lease plus a write-time token check makes the AI run
+single-flight and stops the late, stale copy from winning.
+
+**Sources** — [BullMQ — Stalled Jobs](https://docs.bullmq.io/guide/workers/stalled-jobs);
+[BullMQ — Job IDs](https://docs.bullmq.io/guide/jobs/job-ids);
+[Redis — Distributed Locks](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/).
