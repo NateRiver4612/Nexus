@@ -36,6 +36,8 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 
 **Storage lifecycle** 25. [Content-addressed storage with reference-aware deletion](#25-content-addressed-storage-with-reference-aware-deletion) 26. [Distributed locking for check-then-act on shared external state](#26-distributed-locking-for-check-then-act-on-shared-external-state)
 
+**Database internals** 27. [Transaction isolation: READ COMMITTED and EvalPlanQual](#27-transaction-isolation-read-committed-and-evalplanqual)
+
 ---
 
 ## 1. Modular monolith with layered modules
@@ -206,12 +208,16 @@ what lets the code use a single repository layer everywhere (#1).
 
 **Concept** — When a value is computed from the current maximum (`latest version + 1`), concurrent writers
 must be serialized. A row lock on the parent artifact makes the read-compute-write sequence safe; there
-is no unique constraint on `(artifact_id, version)` to catch a collision.
+is no unique constraint on `(artifact_id, version)` to catch a collision. The same lock-the-parent move
+protects replacing all rows for a parent — a knowledge source's chunks: the lock makes overlapping runs
+take turns, and a unique index backs it up if a future path forgets the lock.
 
-**Where** — `apps/api/src/modules/artifacts/` (adding a new artifact version).
+**Where** — `apps/api/src/modules/artifacts/` (adding a new artifact version);
+`apps/api/src/modules/knowledge/` (replacing a source's chunks during ingestion).
 
 **Maps to** — Concurrency control in the artifact-editing flow from `docs/system-design.md`
-("User can edit an artifact … manually or through an editor").
+("User can edit an artifact … manually or through an editor"); see #27 for the Postgres isolation
+mechanics behind the chunk case.
 
 **Example** — Two saves for the same artifact overlap:
 
@@ -224,6 +230,18 @@ B: INSERT version 3, COMMIT
 ```
 
 Without the lock both read `1` and both insert version `2`, corrupting history.
+
+The same thing happens when a source's chunks are replaced:
+
+```
+A: BEGIN, lock source S, DELETE old chunks, INSERT new chunks
+B: BEGIN, lock source S → waits
+A: COMMIT, release lock
+B: gets the lock, DELETE removes A's chunks, INSERT its own, COMMIT
+```
+
+Without the lock, B's `DELETE` starts with a snapshot from before A commits, misses A's new rows, and
+inserts a second set — so every `chunk_index` appears twice. #27 walks through why.
 
 **Code**
 
@@ -238,9 +256,25 @@ await txRepository.insertVersion({ id: versionId, artifactId, version: next, ...
 _`apps/api/src/modules/artifacts/service.ts:285-298`; the lock itself is
 `SELECT … FOR UPDATE` in `apps/api/src/modules/artifacts/repository.ts:166-174`._
 
+```ts
+// apps/api/src/modules/knowledge/service.ts
+await db.transaction(async (tx) => {
+  const txRepository = KnowledgeRepository(tx);
+  await txRepository.lockSourceForUpdate(sourceId); // SELECT … FOR UPDATE on knowledge_sources
+  await txRepository.deleteChunksForSource(sourceId);
+  await txRepository.insertChunks(rows);
+  // ...
+});
+```
+
+_`apps/api/src/modules/knowledge/service.ts:386-406`; lock at
+`apps/api/src/modules/knowledge/repository.ts:27-35`; unique backstop
+`knowledge_source_chunks_source_chunk_idx` in `packages/db/src/schema/knowledge.ts:114-117`._
+
 **Why it matters** — Concurrent edits need not be simultaneous to the millisecond: double-clicks, two
 tabs, retries, and AI writes easily overlap. The lock makes the invariant "version numbers are unique and
-monotonic" hold across all writers.
+monotonic" hold across all writers, and for chunk replacement the lock serializes the runs while the
+unique index turns a missed lock into a failed transaction instead of duplicate chunks.
 
 ---
 
@@ -306,7 +340,8 @@ _`apps/api/src/modules/knowledge/queues.ts:28-36`; same pattern in
 **Not every workflow step is idempotent.** Three levels, strongest to weakest:
 
 - **Idempotent (repeat converges)** — derived key + upsert/replace, or an absolute status set. Knowledge
-  chunk replace (`apps/api/src/modules/knowledge/service.ts:382-398`), inline storage cleanup
+  chunk replace (`apps/api/src/modules/knowledge/service.ts:386-406`, serialized by the row lock and
+  unique index from #5 / #27), inline storage cleanup
   (`apps/api/src/modules/knowledge/service.ts:139-147,152-163`, backed by
   `apps/api/src/storage-keys.ts:209-231`), thumbnail overwrite
   (`apps/api/src/thumbnails/index.ts:50-52`, `apps/api/src/thumbnails/queue.ts:33`), kickoff stage upsert
@@ -1093,3 +1128,85 @@ sections)._
 where the lock lives, and each choice moves a cost: a held database connection (DB lock), lock
 lifetime plus a Redis dependency (Redis lock), or slower cleanup plus jobs that can be lost (deferred
 cleanup). The design decision is picking the cost you can live with.
+
+---
+
+## 27. Transaction isolation: READ COMMITTED and EvalPlanQual
+
+**Concept** — PostgreSQL's default isolation level is `READ COMMITTED`. Each statement gets its own
+**snapshot** of committed data, taken the moment that statement starts: it never sees uncommitted
+changes, and it doesn't see commits that land while it's running. So two statements in the same
+transaction can see different things. For `UPDATE`, `DELETE`, and `SELECT … FOR UPDATE` that touch a
+row another transaction is changing, Postgres waits for that transaction to finish, then re-checks
+just the rows it was already trying to change (`EvalPlanQual`) — it does not take a new snapshot for
+the statement. (Repeatable Read instead uses one snapshot for the whole transaction and raises a
+serialization error if a concurrent update conflicts; Serializable adds conflict detection on top.)
+
+**Why the delete waits but the insert doesn't** — `DELETE` already picked specific rows and needs
+row locks on them; if another transaction is changing those same rows, it waits. `INSERT` is adding
+brand-new rows, so there's no existing row to lock and nothing to wait on (until a unique index gives
+it something to collide with). When the other transaction commits, the waiting `DELETE` re-checks
+only the rows it was already handling (`EvalPlanQual`): they're gone, so it skips them. The newly
+inserted rows never enter that check — they weren't in the statement's snapshot. The next `INSERT`
+runs as a new statement with a new snapshot, but it only adds rows; it doesn't remove the other set.
+
+**Why Postgres does this** — It's a deliberate trade-off. `READ COMMITTED` avoids table-wide
+predicate locks so reads and writes mostly don't block each other; it takes row locks only on
+existing rows being updated or deleted, and after a wait it re-checks just those rows instead of
+re-scanning the whole table. The cost is the SQL standard's **phantom**: rows inserted by another
+transaction can appear — or be missed — between operations (a phantom read). That's exactly what
+happened with the duplicate chunks.
+
+**Where** — Every transaction in the app runs at this default; the chunk replacement in
+`apps/api/src/modules/knowledge/` is where the distinction mattered.
+
+**Maps to** — Complements #5 (row locks) and #7 (idempotent replace); see the sources below.
+
+**Example** — Two chunk replacements for the same source overlap. Start with 3 old chunks:
+
+```
+A: BEGIN, DELETE old chunks (locks those rows), INSERT A0..A2
+B: BEGIN, DELETE old chunks → snapshot was taken before A committed, so it blocks on A's row locks
+A: COMMIT → old rows gone, A0..A2 now committed
+B: wakes up, re-checks only the old rows it wanted to delete → already gone, so it deletes 0;
+   A0..A2 weren't in its snapshot, so they are never considered
+B: INSERT B0..B2 (new statement, new snapshot) → COMMIT
+```
+
+Result: `A0..A2` and `B0..B2` — every `chunk_index` twice. The row lock makes B wait before its
+`DELETE` starts, so after A commits B's fresh `DELETE` statement sees and removes A's chunks; the
+unique index fails B's insert if it ever gets that far.
+
+**Code**
+
+```ts
+// apps/api/src/modules/knowledge/service.ts
+await db.transaction(async (tx) => {
+  const txRepository = KnowledgeRepository(tx);
+  await txRepository.lockSourceForUpdate(sourceId); // SELECT … FOR UPDATE on knowledge_sources
+  await txRepository.deleteChunksForSource(sourceId);
+  await txRepository.insertChunks(rows);
+  // ...
+});
+```
+
+```ts
+// packages/db/src/schema/knowledge.ts
+uniqueIndex('knowledge_source_chunks_source_chunk_idx').on(
+  table.knowledgeSourceId,
+  table.chunkIndex,
+),
+```
+
+_`apps/api/src/modules/knowledge/service.ts:386-406`; lock in
+`apps/api/src/modules/knowledge/repository.ts:27-35`; unique index at
+`packages/db/src/schema/knowledge.ts:114-117`; migration with pre-index dedupe in
+`apps/api/drizzle/0037_dry_beyonder.sql`._
+
+**Why it matters** — "Wrapped in a transaction" doesn't mean overlapping transactions behave as if
+they ran one after another — the isolation level decides what each statement can see. Knowing the
+`READ COMMITTED` rules tells you why a parent row lock and a unique constraint are both needed here.
+
+**Sources** — [PostgreSQL 13.2 Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)
+(Read Committed snapshot, row wait and re-check rules); [PostgreSQL 13.3 Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html);
+[PostgreSQL executor README — EvalPlanQual](https://github.com/postgres/postgres/blob/master/src/backend/executor/README#evalplanqual-read-committed-update-checking).

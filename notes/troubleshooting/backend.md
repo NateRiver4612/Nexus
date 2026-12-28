@@ -66,6 +66,56 @@ the page's existing poll sees `failed`.
 `bun run typecheck` and `bun test src/modules/knowledge` pass. There is no worker-event test
 harness, so the final/non-final and stalled-limit branches were checked by reading.
 
+## Knowledge ingestion → duplicate chunks
+
+### Symptom
+
+After a stalled knowledge job was retried and both attempts ran, a source had every chunk twice —
+same `chunk_index`, two rows — so search returned the same passage twice.
+
+### Root cause
+
+Two ingestion transactions overlapped. `jobId` stops a second enqueue, but a stalled job is re-queued
+by BullMQ without going through `queue.add`, so the same job got a second concurrent run.
+
+Each run replaced the source's chunks with `DELETE` + `INSERT` in one transaction. B's `DELETE`
+started while A hadn't committed yet. Postgres is `READ COMMITTED` by default, so a statement works
+from a **snapshot** of committed data taken when that statement starts: B's snapshot had the old
+chunks and not A's new ones. B blocked on A's row locks. When A committed, B re-checked only the old
+rows it was already trying to delete (`EvalPlanQual`), found them gone, and deleted 0. A's new rows
+weren't in B's snapshot, so B never considered them. B's `INSERT` then ran as a new statement and
+added its own set — with no unique constraint, both sets committed.
+
+`INSERT` didn't wait because it's adding new rows; there's no existing row to lock. `DELETE` waited
+because it had already picked the old rows and needed row locks on them. Postgres doesn't rescan the
+whole table after a wait (it avoids table-wide locks so reads and writes mostly don't block each
+other); the trade-off is that newly inserted rows can be missed — a phantom read. See §27 in
+`notes/concepts.md` for the full mechanics.
+
+### Fix
+
+Two layers. The replace transaction now locks the source row first (`SELECT … FOR UPDATE`), so B
+waits before its `DELETE` starts; once A commits, B's delete is a fresh statement whose snapshot
+includes A's chunks, so it replaces them and one set remains. Migration `0037` also adds a unique
+index on `(knowledge_source_id, chunk_index)` (after removing pre-existing duplicates), so even a
+forgotten lock fails the insert instead of storing duplicates.
+
+### Verify
+
+`bun run typecheck` and `bun test`; migration applied with `bun run migrate`, and `bun run generate`
+reports no pending schema changes. No concurrency test harness — the two-transaction timeline and
+the lock/index guards were checked by reading and against the Postgres docs.
+
+### Tradeoff
+
+A stalled duplicate can still re-run extraction/embeddings; the row lock and unique index protect the
+stored chunks, not duplicate provider work.
+
+### Sources
+
+[PostgreSQL 13.2 Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED);
+[PostgreSQL executor README — EvalPlanQual](https://github.com/postgres/postgres/blob/master/src/backend/executor/README#evalplanqual-read-committed-update-checking).
+
 ## Thumbnails → spreadsheets
 
 ### Symptom
