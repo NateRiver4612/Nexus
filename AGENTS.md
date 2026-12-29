@@ -33,6 +33,7 @@ Bun + Turborepo, TypeScript. Hono API (`apps/api`, typed end-to-end via `AppType
 - Keep changes to 1-3 files per step.
 - **One PR, one migration.** A branch/PR ships at most one Drizzle migration — if development generated several, squash them into the latest one before committing. Never rewrite a migration already merged to `main`.
 - Never commit without approval — draft the message, show it, wait for the go-ahead.
+- Commit and PR titles describe the big picture in simple, casual words — any dev skimming should get the whole change from the title alone. They can be a bit long when needed. Keep real technical terms accurate (e.g. `zod-openapi`), just write them plainly instead of piling on jargon. Keep the `<TICKET>` prefix.
 - After a commit, suggest 2–3 candidates for `notes/troubleshooting/` (`backend.md`,
   `frontend.md`, or `ai.md`): the non-obvious
   logic, tricky tradeoffs, or hardest parts of the change — not trivial code bugs. Give
