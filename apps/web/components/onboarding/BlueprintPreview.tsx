@@ -66,8 +66,8 @@ export const BlueprintPreview = ({
     milestones === null ? null : milestones * 3 + Math.max(0, deliverables.length - 1) * 2;
 
   return (
-    <aside className="w-full xl:sticky xl:top-4 xl:self-start">
-      <div className="flex flex-col gap-5 rounded-card border border-border bg-surface p-5 xl:max-h-[calc(100dvh-4rem)] xl:overflow-y-auto">
+    <aside className="w-full min-w-0 xl:sticky xl:top-4 xl:self-start">
+      <div className="flex min-w-0 flex-col gap-5 rounded-card border border-border bg-surface p-5 xl:max-h-[calc(100dvh-4rem)] xl:overflow-y-auto xl:[scrollbar-gutter:stable]">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-1">
             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -169,20 +169,20 @@ export const BlueprintPreview = ({
           <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
             Deliverables ({deliverables.length})
           </p>
-          {deliverables.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Nothing selected yet.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {deliverables.map((deliverable) => (
+          <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-1.5">
+            {deliverables.length === 0 ? (
+              <p className="text-xs text-muted-foreground">Nothing selected yet.</p>
+            ) : (
+              deliverables.map((deliverable) => (
                 <span
                   key={deliverable.id}
-                  className="rounded-pill bg-accent-soft px-3 py-1 text-xs font-bold text-accent-foreground"
+                  className="max-w-full break-words rounded-pill bg-accent-soft px-3 py-1 text-xs font-bold text-accent-foreground"
                 >
                   {deliverable.name}
                 </span>
-              ))}
-            </div>
-          )}
+              ))
+            )}
+          </div>
         </div>
 
         <div className="flex flex-col gap-3 rounded-item bg-primary-soft/70 p-4">
@@ -202,23 +202,23 @@ export const BlueprintPreview = ({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <Button
             type="button"
-            size="lg"
+            size="sm"
             className="w-full font-bold"
             disabled={!canGenerate}
             isLoading={isGenerating}
             onClick={onGenerate}
           >
             Generate Project Plan
-            {!isGenerating && <ArrowRight className="size-4 text-accent" aria-hidden="true" />}
+            {!isGenerating && <ArrowRight className="size-3.5 text-accent" aria-hidden="true" />}
           </Button>
           <Button
             type="button"
             variant="secondary"
-            size="lg"
-            className="w-full"
+            size="sm"
+            className="w-full font-bold"
             disabled={isGenerating}
             onClick={onSaveDraft}
           >
