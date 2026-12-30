@@ -1,4 +1,4 @@
-import { UnrecoverableError, Worker } from 'bullmq';
+import { UnrecoverableError, Worker, type Job } from 'bullmq';
 import { eq } from 'drizzle-orm';
 
 import { aiRuns, getDb } from '@nexus/db';
@@ -10,11 +10,29 @@ import {
   AI_QUEUE,
   AI_QUEUE_DELIVERABLE_SUGGESTIONS,
   AI_QUEUE_KICKOFF,
+  getAiQueue,
   type AIKickoffJob,
 } from './queues';
 import { handleKickoffJob } from '../kickoff/worker';
 import { handleDeliverableSuggestionJob } from '../deliverables/worker';
 import { isAiRunLeaseHeld, withAiRunLease } from './aiRunLease';
+
+// Job id -> lock token for jobs this process is running; the token is needed to requeue them.
+const activeJobs = new Map<string, string>();
+
+/** Stops the AI worker and puts its running jobs back in the queue. The process must exit after. */
+export async function handOffAiJobs(worker: Worker) {
+  // Close before requeueing, otherwise this worker could pick the same job straight back up.
+  await worker.close(true);
+
+  const queue = getAiQueue();
+  await Promise.allSettled(
+    [...activeJobs].map(async ([jobId, token]) => {
+      const job = await queue.getJob(jobId);
+      await job?.moveToWait(token);
+    }),
+  );
+}
 
 /**
  * Dispatches the single `ai-generation` queue by job name. Each domain owns its own
@@ -24,50 +42,61 @@ import { isAiRunLeaseHeld, withAiRunLease } from './aiRunLease';
 const AIWorker = () => {
   const db = getDb();
 
+  const processJob = async (job: Job<AIKickoffJob>) => {
+    switch (job.name) {
+      case AI_QUEUE_KICKOFF: {
+        const { ran } = await withAiRunLease({
+          db,
+          runId: job.data.jobId,
+          fn: async (lease) => {
+            console.log(`[worker] ${AI_QUEUE_KICKOFF} ${job.id} processing.`);
+            await handleKickoffJob({ db, job, lease });
+          },
+        });
+        if (!ran) {
+          console.log(
+            `[worker] ${AI_QUEUE_KICKOFF} ${job.id} skipped: run ${job.data.jobId} already terminal.`,
+          );
+        }
+        return;
+      }
+      case AI_QUEUE_DELIVERABLE_SUGGESTIONS: {
+        const { ran } = await withAiRunLease({
+          db,
+          runId: job.data.jobId,
+          fn: async (lease) => {
+            console.log(`[worker] ${AI_QUEUE_DELIVERABLE_SUGGESTIONS} ${job.id} processing.`);
+            await handleDeliverableSuggestionJob({ db, job, lease });
+          },
+        });
+        if (!ran) {
+          console.log(
+            `[worker] ${AI_QUEUE_DELIVERABLE_SUGGESTIONS} ${job.id} skipped: run ${job.data.jobId} already terminal.`,
+          );
+        }
+        return;
+      }
+      default:
+        throw new Error(`Unknown job type: ${job.name}`);
+    }
+  };
+
   const worker = new Worker<AIKickoffJob>(
     AI_QUEUE,
-    async (job) => {
-      switch (job.name) {
-        case AI_QUEUE_KICKOFF: {
-          const { ran } = await withAiRunLease({
-            db,
-            runId: job.data.jobId,
-            fn: async (lease) => {
-              console.log(`[worker] ${AI_QUEUE_KICKOFF} ${job.id} processing.`);
-              await handleKickoffJob({ db, job, lease });
-            },
-          });
-          if (!ran) {
-            console.log(
-              `[worker] ${AI_QUEUE_KICKOFF} ${job.id} skipped: run ${job.data.jobId} already terminal.`,
-            );
-          }
-          return;
-        }
-        case AI_QUEUE_DELIVERABLE_SUGGESTIONS: {
-          const { ran } = await withAiRunLease({
-            db,
-            runId: job.data.jobId,
-            fn: async (lease) => {
-              console.log(`[worker] ${AI_QUEUE_DELIVERABLE_SUGGESTIONS} ${job.id} processing.`);
-              await handleDeliverableSuggestionJob({ db, job, lease });
-            },
-          });
-          if (!ran) {
-            console.log(
-              `[worker] ${AI_QUEUE_DELIVERABLE_SUGGESTIONS} ${job.id} skipped: run ${job.data.jobId} already terminal.`,
-            );
-          }
-          return;
-        }
-        default:
-          throw new Error(`Unknown job type: ${job.name}`);
+    async (job, token) => {
+      if (job.id && token) activeJobs.set(job.id, token);
+      try {
+        await processJob(job);
+      } finally {
+        if (job.id) activeJobs.delete(job.id);
       }
     },
     {
       connection: getRedis(),
       concurrency: 3,
-      lockDuration: 5 * 60 * 1000,
+      // Short so a crashed worker's job is redelivered quickly; live jobs keep renewing it.
+      lockDuration: 60 * 1000,
+      maxStalledCount: 2,
     },
   );
 
