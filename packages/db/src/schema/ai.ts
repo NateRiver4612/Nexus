@@ -143,3 +143,41 @@ export const aiRunStages = pgTable(
 
 export type AiRunStageResult = typeof aiRunStages.$inferSelect;
 export type NewAiRunStageResult = typeof aiRunStages.$inferInsert;
+
+/**
+ * Offline LLM-judge results. Several rows per run so judges, providers, and rubric
+ * versions can be compared.
+ */
+export const aiRunEvaluations = pgTable(
+  'ai_run_evaluations',
+  {
+    id: idColumn(),
+    aiRunId: uuid('ai_run_id')
+      .notNull()
+      .references(() => aiRuns.id, { onDelete: 'cascade' }),
+    judgeProvider: varchar('judge_provider', { length: 32 }).notNull(),
+    judgeModel: varchar('judge_model', { length: 128 }).notNull(),
+    rubricVersion: varchar('rubric_version', { length: 32 }).notNull(),
+    /** What the judge was shown; the project brief can be edited later. */
+    brief: jsonb('brief').$type<unknown>().notNull(),
+    findings: jsonb('findings').$type<unknown>().notNull(),
+    /** Criteria with a `pass` verdict. */
+    passed: integer('passed').notNull(),
+    /** Problems marked `blocker`. */
+    blockers: integer('blockers').notNull(),
+    /** Your own verdict on the judge's findings, filled in by hand. */
+    humanReview: jsonb('human_review').$type<unknown>(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex('ai_run_evaluations_run_judge_rubric_idx').on(
+      table.aiRunId,
+      table.judgeProvider,
+      table.judgeModel,
+      table.rubricVersion,
+    ),
+  ],
+);
+
+export type AiRunEvaluation = typeof aiRunEvaluations.$inferSelect;
+export type NewAiRunEvaluation = typeof aiRunEvaluations.$inferInsert;

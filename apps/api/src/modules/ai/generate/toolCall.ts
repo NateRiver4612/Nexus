@@ -1,23 +1,11 @@
-import { getDeepSeekClient } from '../../../lib/client';
 import { env } from '../../../env';
 import { toAIProviderError } from '../providers/deepseek/errors';
+import { getStructuredToolCallProvider } from '../providers';
 import z from 'zod';
-import type OpenAI from 'openai';
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import { jsonrepair } from 'jsonrepair';
-import type { ChatMessage } from '../types';
-
-/**
- * OpenAI's non-streaming chat params plus DeepSeek's non-standard `thinking` toggle,
- * which isn't part of the OpenAI SDK types. The call below is cast to this so we can
- * pass `thinking` without loosening the SDK's type checking.
- */
-type DeepSeekChatCompletionParams = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming & {
-  thinking?: {
-    type: 'enabled' | 'disabled';
-    budget_tokens?: number;
-  };
-};
+import type { AIProviderName, ChatMessage, StructuredToolCallResult } from '../types';
+import type { Usage } from '@nexus/types';
 
 export type AttemptToolCallInput<T> = {
   messages: ChatMessage[];
@@ -33,6 +21,8 @@ export type AttemptToolCallInput<T> = {
   maxTokens: number;
   /** Overrides the default kickoff model (e.g. the cheaper research-prompt builder). */
   model?: string;
+  /** Defaults to DeepSeek so existing kickoff/research/deliverable callers stay unchanged. */
+  provider?: AIProviderName;
 };
 
 /** Diagnostics from a failed tool call, used to build a corrective retry message. */
@@ -65,70 +55,54 @@ export async function attemptToolCall<T>({
   validateSchema,
   maxTokens,
   model,
+  provider = 'deepseek',
 }: AttemptToolCallInput<T>): Promise<AttemptToolCallResult<T>> {
-  const client = getDeepSeekClient();
-
-  // One forced tool call: the model must answer through `toolName`, so we never have to
-  // parse prose or guess which shape it returned. `thinking` is disabled for this cheap,
-  // deterministic generation step.
-  let response: OpenAI.Chat.ChatCompletion;
+  // One structured result (a forced tool call or JSON output, depending on the provider),
+  // so we never have to parse prose or guess which shape it returned.
+  let response: StructuredToolCallResult;
 
   try {
-    response = await client.chat.completions.create({
+    response = await getStructuredToolCallProvider(provider).callTool({
       model: model ?? env.AI_KICKOFF_MODEL,
       messages,
-      max_tokens: maxTokens,
-      thinking: { type: 'disabled' },
-      tools: [
-        {
-          type: 'function',
-          function: {
-            name: toolName,
-            description: `Submit the generated result via ${toolName}.`,
-            parameters: z.toJSONSchema(toolParamsSchema),
-          },
-        },
-      ],
-      tool_choice: { type: 'function', function: { name: toolName } }, // forces the call
-    } as DeepSeekChatCompletionParams);
+      toolName,
+      toolDescription: `Submit the generated result via ${toolName}.`,
+      toolParamsSchema,
+      maxTokens,
+    });
   } catch (error) {
-    // Normalize raw OpenAI SDK failures so the research stage can classify them as transient.
-    // Without this, a brief-builder blip would bypass the whole-run retry.
+    // Normalize raw provider failures so callers can classify them as transient.
     throw toAIProviderError(error);
   }
 
-  // A non-streaming forced call returns a single choice; treat anything else as unknown.
-  const finishReason = response.choices[0]?.finish_reason ?? 'unknown';
-
-  const toolCall = response.choices[0]?.message?.tool_calls?.[0];
+  // Providers report why they stopped; 'length' is what marks a truncated reply.
+  const finishReason = response.finishReason ?? 'unknown';
+  const usage = toCompletionUsage(response.usage);
+  const toolCall = response.toolCall;
 
   // Missing or mismatched tool call is a hard failure — there's no prose fallback to parse.
-  if (!toolCall || toolCall.type !== 'function' || toolCall.function.name !== toolName) {
+  if (!toolCall || toolCall.name !== toolName) {
     return {
       ok: false,
       finishReason,
       missingKeys: [],
       parsedArgs: undefined,
-      usage: response.usage,
+      usage,
       error: new Error(
-        `DeepSeek did not return a result via the expected tool call: ${toolName} (finish_reason: ${finishReason})`,
+        `Provider ${provider} did not return a result via the expected tool call: ${toolName} (finish_reason: ${finishReason})`,
       ),
     };
   }
 
   let parsedArgs;
 
-  // debug: temporary diagnostics for truncated/malformed responses.
-  console.error('finish_reason:', finishReason);
-  console.error('arguments length:', toolCall?.function?.arguments?.length);
-
   // Parse directly first; fall back to `jsonrepair` for near-valid JSON (truncation,
   // stray trailing characters) that JSON.parse rejects.
   try {
-    parsedArgs = JSON.parse(toolCall.function.arguments);
+    parsedArgs = JSON.parse(toolCall.arguments);
   } catch {
     try {
-      parsedArgs = JSON.parse(jsonrepair(toolCall.function.arguments));
+      parsedArgs = JSON.parse(jsonrepair(toolCall.arguments));
     } catch (repairError) {
       console.error('jsonrepair also failed:', repairError);
 
@@ -136,10 +110,10 @@ export async function attemptToolCall<T>({
         ok: false,
         finishReason,
         missingKeys: [],
-        usage: response.usage,
+        usage,
         error: new Error(
-          `DeepSeek returned malformed ${toolName} arguments (finish_reason: ${finishReason}, ` +
-            `arguments: ${preview(toolCall.function.arguments)}). jsonrepair failed: ` +
+          `Provider ${provider} returned malformed ${toolName} arguments (finish_reason: ${finishReason}, ` +
+            `arguments: ${preview(toolCall.arguments)}). jsonrepair failed: ` +
             `${repairError instanceof Error ? repairError.message : String(repairError)}`,
         ),
       };
@@ -163,7 +137,7 @@ export async function attemptToolCall<T>({
       missingKeys,
       issues: result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`),
       parsedArgs,
-      usage: response.usage,
+      usage,
       error: new Error(
         `AI ${toolName} failed validation (finish_reason: ${finishReason}): ` +
           `${result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')} ` +
@@ -173,7 +147,7 @@ export async function attemptToolCall<T>({
     };
   }
 
-  return { ok: true, finishReason, data: result.data, usage: response.usage };
+  return { ok: true, finishReason, data: result.data, usage };
 }
 
 export type AttemptToolCallWithRetryInput<T> = {
@@ -185,6 +159,7 @@ export type AttemptToolCallWithRetryInput<T> = {
   /** Escalated budget for the single retry — truncation is the usual first-attempt failure. */
   maxTokensRetry: number;
   model?: string;
+  provider?: AIProviderName;
   /** Appended as an extra user message before the retry; null → retry with just a bigger budget. */
   buildCorrection: (failure: AttemptToolCallFailure) => string | null;
   /**
@@ -211,6 +186,7 @@ export async function attemptToolCallWithRetry<T>({
   maxTokens,
   maxTokensRetry,
   model,
+  provider,
   buildCorrection,
   recover,
   label,
@@ -222,6 +198,7 @@ export async function attemptToolCallWithRetry<T>({
     validateSchema,
     maxTokens,
     model,
+    provider,
   });
   if (first.ok) return { data: first.data, usage: first.usage };
 
@@ -239,6 +216,7 @@ export async function attemptToolCallWithRetry<T>({
     validateSchema,
     maxTokens: maxTokensRetry,
     model,
+    provider,
   });
 
   if (retry.ok) return { data: retry.data, usage: retry.usage };
@@ -274,6 +252,15 @@ export function mergeUsage(
     prompt_tokens: present.reduce((acc, u) => acc + (u.prompt_tokens ?? 0), 0),
     completion_tokens: present.reduce((acc, u) => acc + (u.completion_tokens ?? 0), 0),
     total_tokens: present.reduce((acc, u) => acc + (u.total_tokens ?? 0), 0),
+  };
+}
+
+function toCompletionUsage(usage: Usage | undefined): CompletionUsage | undefined {
+  if (!usage) return undefined;
+  return {
+    prompt_tokens: usage.inputTokens,
+    completion_tokens: usage.outputTokens,
+    total_tokens: usage.inputTokens + usage.outputTokens,
   };
 }
 

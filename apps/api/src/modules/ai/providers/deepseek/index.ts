@@ -1,64 +1,34 @@
 import type OpenAI from 'openai';
-import z from 'zod';
 import { jsonrepair } from 'jsonrepair';
 
 import { AIProviderError, toAIProviderError, type AIProviderErrorKind } from './errors';
 import { DsmlSieve, dsmlCallId, type DsmlToolCall } from './dsml';
+import { toOpenAIMessages, toOpenAITools } from '../openai-format';
 import type {
   AIProvider,
   ChatInput,
-  ChatMessage,
   DeepSeekChunk,
   StreamEvent,
+  StructuredToolCallInput,
+  StructuredToolCallProvider,
+  StructuredToolCallResult,
   ToolCall,
-  ToolDef,
 } from '../../types';
 import type { Usage } from '@nexus/types';
 
 type Streaming = OpenAI.Chat.ChatCompletionCreateParamsStreaming;
 type NonStreaming = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming;
 
+type NonStreamingWithThinking = NonStreaming & {
+  thinking?: {
+    type: 'enabled' | 'disabled';
+    budget_tokens?: number;
+  };
+};
+
+export { toOpenAIMessages } from '../openai-format';
+
 // ── 1.2 message / tool mapping ────────────────────────────────────────────────
-
-export function toOpenAIMessages(
-  messages: ChatMessage[],
-): OpenAI.Chat.ChatCompletionMessageParam[] {
-  return messages.map((m): OpenAI.Chat.ChatCompletionMessageParam => {
-    switch (m.role) {
-      case 'system':
-        return { role: 'system', content: m.content };
-      case 'user':
-        return { role: 'user', content: m.content };
-      case 'assistant':
-        return {
-          role: 'assistant',
-          content: m.content || null,
-          ...(m.toolCalls?.length
-            ? {
-                tool_calls: m.toolCalls.map((c) => ({
-                  id: c.id,
-                  type: 'function' as const,
-                  function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
-                })),
-              }
-            : {}),
-        };
-      case 'tool':
-        return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
-    }
-  });
-}
-
-function toOpenAITools(tools: ToolDef[]): OpenAI.Chat.ChatCompletionTool[] {
-  return tools.map((t) => ({
-    type: 'function' as const,
-    function: {
-      name: t.name,
-      description: t.description,
-      parameters: z.toJSONSchema(t.parameters) as Record<string, unknown>,
-    },
-  }));
-}
 
 function buildParams(input: Omit<ChatInput, 'signal'>) {
   return {
@@ -169,10 +139,42 @@ async function withRetries<T>({
   }
 }
 
-export class DeepSeekProvider implements AIProvider {
+export class DeepSeekProvider implements AIProvider, StructuredToolCallProvider {
   constructor(private readonly getClient: () => OpenAI) {}
 
-  readonly name = 'deepseek';
+  readonly name = 'deepseek' as const;
+
+  async callTool(input: StructuredToolCallInput): Promise<StructuredToolCallResult> {
+    try {
+      const res = await this.getClient().chat.completions.create({
+        model: input.model,
+        messages: toOpenAIMessages(input.messages),
+        max_tokens: input.maxTokens,
+        thinking: { type: 'disabled' },
+        tools: toOpenAITools([
+          {
+            name: input.toolName,
+            description: input.toolDescription,
+            parameters: input.toolParamsSchema,
+          },
+        ]),
+        tool_choice: { type: 'function', function: { name: input.toolName } },
+      } as NonStreamingWithThinking);
+
+      const toolCall = res.choices[0]?.message?.tool_calls?.[0];
+
+      return {
+        finishReason: res.choices[0]?.finish_reason ?? 'unknown',
+        usage: toUsage(res.usage),
+        toolCall:
+          toolCall?.type === 'function'
+            ? { name: toolCall.function.name, arguments: toolCall.function.arguments }
+            : undefined,
+      };
+    } catch (err) {
+      throw toAIProviderError(err);
+    }
+  }
 
   async generateText(input: Omit<ChatInput, 'tools'>) {
     try {

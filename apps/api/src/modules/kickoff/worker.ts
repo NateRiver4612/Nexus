@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm';
 import { aiRuns, type AiRunStageResult, type Db } from '@nexus/db';
 import { kickoffMilestonesSchema, kickoffSummarySchema } from '@nexus/zod-schemas';
 
+import { env } from '../../env';
 import { AIRepository } from '../ai/repository';
 import type { AiRunLease } from '../ai/aiRunLease';
 import { getTavilyProvider } from '../ai/providers';
@@ -119,6 +120,9 @@ export async function handleKickoffJob({
       .update(aiRuns)
       .set({
         status: 'completed',
+        // The queued row holds the task's nominal model. The plan judge needs the one
+        // that really wrote the plan, so it can avoid self-grading.
+        model: env.AI_KICKOFF_MODEL,
         completedAt: new Date(),
         updatedAt: new Date(),
         inputTokens: usage?.prompt_tokens,

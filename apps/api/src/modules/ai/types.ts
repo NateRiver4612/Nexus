@@ -112,6 +112,30 @@ export type AIProvider = {
   generateText(input: Omit<ChatInput, 'tools'>): Promise<{ text: string; usage: Usage }>;
 };
 
+export type AIProviderName = 'deepseek' | 'openai' | 'anthropic';
+
+export type StructuredToolCallInput = {
+  model: string;
+  messages: ChatMessage[];
+  toolName: string;
+  toolDescription: string;
+  toolParamsSchema: z.ZodType;
+  maxTokens: number;
+};
+
+export type StructuredToolCallResult = {
+  /** Raw JSON text for the structured result; parsing/validation stays in the caller. */
+  toolCall?: { name: string; arguments: string };
+  finishReason: string;
+  usage?: Usage;
+};
+
+/** Provider capability for one forced structured-output tool call. */
+export type StructuredToolCallProvider = {
+  name: AIProviderName;
+  callTool(input: StructuredToolCallInput): Promise<StructuredToolCallResult>;
+};
+
 export type EmbeddingProvider = {
   name: string;
   model: string;

@@ -21,9 +21,12 @@
     "generate": "drizzle-kit generate",
     "migrate": "drizzle-kit migrate",
     "seed": "bun --env-file=.env src/seed.ts",
+    "db:studio": "bunx --bun drizzle-kit studio",
+    "judge:plans": "bun --env-file=.env scripts/judge-plan.ts",
     "reset": "bash ../../scripts/reset-db.sh"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-s3": "^3.750.0",
     "@aws-sdk/s3-request-presigner": "^3.750.0",
     "@better-auth/infra": "^0.4.5",
