@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 
 import { aiRuns, type Db, type NewAiRun } from '@nexus/db';
 import type { RunStageType } from '@nexus/types';
@@ -45,5 +45,13 @@ export const AIRepository = (db: Db) => ({
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(aiRuns.id, id))
       .returning();
+  },
+
+  /** Flips a still-active run to failed (timeout). No-op once it has completed or failed. */
+  failIfStillActive(runId: string, errorMessage: string) {
+    return db
+      .update(aiRuns)
+      .set({ status: 'failed', errorMessage, completedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(aiRuns.id, runId), inArray(aiRuns.status, ['queued', 'processing'])));
   },
 });

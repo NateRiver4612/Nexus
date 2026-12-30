@@ -20,6 +20,20 @@ export const KnowledgeRepository = (db: Db) => ({
     return rows[0];
   },
 
+  /**
+   * Row-locks the source until the surrounding transaction ends, serializing chunk
+   * replacement between concurrent ingestion attempts. Must be called inside a transaction.
+   */
+  async lockSourceForUpdate(id: string) {
+    const rows = await db
+      .select({ id: knowledgeSources.id })
+      .from(knowledgeSources)
+      .where(eq(knowledgeSources.id, id))
+      .limit(1)
+      .for('update');
+    return rows[0];
+  },
+
   async listSources(projectId: string) {
     return db
       .select()
@@ -50,6 +64,19 @@ export const KnowledgeRepository = (db: Db) => ({
     return (
       await db.update(knowledgeSources).set(patch).where(eq(knowledgeSources.id, id)).returning()
     )[0];
+  },
+
+  /**
+   * Marks a source failed only while it is still `processing`. A late failure handler must not
+   * clobber another attempt that already made the source `ready` (or failed it).
+   */
+  async failSourceIfProcessing(sourceId: string, errorMessage: string) {
+    const rows = await db
+      .update(knowledgeSources)
+      .set({ status: 'failed', errorMessage })
+      .where(and(eq(knowledgeSources.id, sourceId), eq(knowledgeSources.status, 'processing')))
+      .returning();
+    return rows[0];
   },
 
   async deleteChunksForSource(sourceId: string) {

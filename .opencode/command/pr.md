@@ -19,7 +19,7 @@ Skip this phase when `$ARGUMENTS` contains `--no-commit`.
 1. Inspect the repo first: run `git status`, `git diff --stat`, `git diff`, and `git diff --cached --stat` to gather the full set of changes (staged and unstaged).
 2. Derive the ticket id from the current branch name. Extract the token matching `[A-Z]+-\d+` (e.g. `NEXUS-018`) and use it as the ticket prefix. If the branch contains no such token, fall back to `NXS-000`.
 3. Write a commit message in this format:
-   - Title: `<ticket> <short, general description of the overall change>`. Keep it concise and describe what was done at a high level.
+   - Title: `<ticket> <simple, casual summary of the whole change>`. Describe the big picture so any dev gets the whole change from the title alone — it can be a bit long when needed, but keep the words simple. Keep real technical terms accurate (e.g. `zod-openapi`), just don't pile on jargon. The PR title follows the same rule.
    - Blank line.
    - Body: a bullet list, one `-` line per change, written in a human, conversational way. Cover ALL of the meaningful updates in the diff (every group of files that changed). Explain what was changed and why in plain language — no commit jargon, no file-path dumps.
 4. STOP here. Show the full composed commit message exactly as it will be committed (title + blank line + body) in a code block. Then ask exactly:

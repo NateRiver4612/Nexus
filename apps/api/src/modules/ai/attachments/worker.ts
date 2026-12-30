@@ -5,11 +5,7 @@ import { getDb } from '@nexus/db';
 import { onComplete, onFailed } from '../../../startWorkers';
 import { getRedis } from '../../../redis';
 import { AttachmentService } from './service';
-import {
-  ATTACHMENT_QUEUE,
-  ATTACHMENT_QUEUE_PROCESS,
-  type AttachmentProcessJob,
-} from './queue';
+import { ATTACHMENT_QUEUE, ATTACHMENT_QUEUE_PROCESS, type AttachmentProcessJob } from './queue';
 
 const AttachmentWorker = () => {
   const attachmentService = AttachmentService(getDb());

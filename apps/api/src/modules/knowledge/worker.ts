@@ -1,4 +1,4 @@
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 
 import { getDb } from '@nexus/db';
 import { getRedis } from '../../redis';
@@ -31,7 +31,19 @@ const KnowledgeWorker = () => {
   );
 
   knowledgeWorker.on('completed', onComplete);
-  knowledgeWorker.on('failed', onFailed);
+  knowledgeWorker.on('failed', async (job, err) => {
+    onFailed(job, err);
+    if (!job) return;
+
+    // BullMQ increments `attemptsMade` before emitting this event, and stalled-limit
+    // failures arrive as UnrecoverableError. Only a terminal failure may end `processing`.
+    const maxAttempts = job.opts.attempts ?? 1;
+    const finalAttempt = job.attemptsMade >= maxAttempts || err instanceof UnrecoverableError;
+    if (!finalAttempt) return;
+
+    const { sourceId } = job.data;
+    await knowledgeService.markSourceFailed({ sourceId, errorMessage: err.message });
+  });
 
   return knowledgeWorker;
 };

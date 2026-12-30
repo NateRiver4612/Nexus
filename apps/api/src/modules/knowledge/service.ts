@@ -385,6 +385,10 @@ export function KnowledgeService(db: Db) {
 
       await db.transaction(async (tx) => {
         const txRepository = KnowledgeRepository(tx);
+        // Lock the source first so concurrent replacements run one after another. Without
+        // this, two READ COMMITTED deletes can both miss the other's uncommitted chunks and
+        // both insert, duplicating every chunk_index for the source.
+        await txRepository.lockSourceForUpdate(sourceId);
         await txRepository.deleteChunksForSource(sourceId);
 
         if (rows.length > 0) {
@@ -421,6 +425,21 @@ export function KnowledgeService(db: Db) {
     }
   }
 
+  /**
+   * Records a terminal job failure that happened outside `processSource`'s try/catch (crash,
+   * stalled-limit deferred failure). Only transitions `processing`, so an attempt that already
+   * finished wins.
+   */
+  async function markSourceFailed({
+    sourceId,
+    errorMessage,
+  }: {
+    sourceId: string;
+    errorMessage: string;
+  }) {
+    await repository.failSourceIfProcessing(sourceId, errorMessage);
+  }
+
   return {
     createSources,
     createSourcesFromAttachments,
@@ -431,6 +450,7 @@ export function KnowledgeService(db: Db) {
     getPreview,
     getThumbnailUrl,
     processSource,
+    markSourceFailed,
     deleteSource,
     deleteSources,
   };

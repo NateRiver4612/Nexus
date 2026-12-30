@@ -2,10 +2,11 @@ import type { Job } from 'bullmq';
 import type { CompletionUsage } from 'openai/resources/completions.mjs';
 import { eq } from 'drizzle-orm';
 
-import { aiRuns, projectOnboarding, type AiRunStageResult, type Db } from '@nexus/db';
+import { aiRuns, type AiRunStageResult, type Db } from '@nexus/db';
 import { kickoffMilestonesSchema, kickoffSummarySchema } from '@nexus/zod-schemas';
 
 import { AIRepository } from '../ai/repository';
+import type { AiRunLease } from '../ai/aiRunLease';
 import { getTavilyProvider } from '../ai/providers';
 import type { AIKickoffJob } from '../ai/queues';
 import { runResearch } from '../research/stage';
@@ -44,7 +45,15 @@ export function readCheckpoint(rows: AiRunStageResult[]): KickoffCheckpoint {
 }
 
 /** Runs the research → milestones → summary pipeline and persists the final plan. */
-export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoffJob> }) {
+export async function handleKickoffJob({
+  db,
+  job,
+  lease,
+}: {
+  db: Db;
+  job: Job<AIKickoffJob>;
+  lease: AiRunLease;
+}) {
   const { jobId: runId, projectId, data: stepData } = job.data;
 
   const aiRepository = AIRepository(db);
@@ -105,7 +114,7 @@ export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoff
 
   // Clearing the stage rows in the same transaction means a failed final write
   // rolls both back, keeping the checkpoint available for the queue's retry.
-  await db.transaction(async (tx) => {
+  await lease.transaction(async (tx) => {
     await tx
       .update(aiRuns)
       .set({
@@ -120,16 +129,4 @@ export async function handleKickoffJob({ db, job }: { db: Db; job: Job<AIKickoff
 
     await KickoffStageRepository(tx).deleteByRunId(runId);
   });
-}
-
-/** Kickoff completion is what advances onboarding; other AI jobs don't touch it. */
-export async function advanceKickoffOnComplete({ db, job }: { db: Db; job: Job<AIKickoffJob> }) {
-  await db
-    .update(projectOnboarding)
-    .set({
-      aiRun: job.data.jobId,
-      status: 'submitted',
-      updatedAt: new Date(),
-    })
-    .where(eq(projectOnboarding.id, job.data.onboardingId));
 }

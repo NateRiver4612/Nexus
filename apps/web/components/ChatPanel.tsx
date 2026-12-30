@@ -10,11 +10,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from 'react';
-import type {
-  ArtifactRefType,
-  ChatAttachmentType,
-  DeliverableType,
-} from '@nexus/types';
+import type { ArtifactRefType, ChatAttachmentType, DeliverableType } from '@nexus/types';
 import { Paperclip, Send, Square } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';

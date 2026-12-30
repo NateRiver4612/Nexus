@@ -151,9 +151,7 @@ export function useChatAttachments(conversationId: string) {
         return { ...attachment, status: next.status, errorMessage: next.errorMessage };
       });
 
-      const knownIds = new Set(
-        merged.map((attachment) => attachment.attachmentId).filter(Boolean),
-      );
+      const knownIds = new Set(merged.map((attachment) => attachment.attachmentId).filter(Boolean));
       const incoming = drafts
         .filter((attachment) => !knownIds.has(attachment.id))
         .map(toDraftAttachment);

@@ -7,6 +7,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
   vector,
@@ -108,6 +109,12 @@ export const knowledgeSourceChunks = pgTable(
   (table) => ({
     embeddingIdx: index('embeddingIndex').using('hnsw', table.embedding.op('vector_cosine_ops')),
     projectIdx: index('knowledge_source_chunks_project_idx').on(table.projectId),
+    // One row per position: a re-ingest replaces the source's chunks rather than appending
+    // a second set, so concurrent/replayed runs fail here instead of duplicating retrieval.
+    sourceChunkIdx: uniqueIndex('knowledge_source_chunks_source_chunk_idx').on(
+      table.knowledgeSourceId,
+      table.chunkIndex,
+    ),
   }),
 );
 

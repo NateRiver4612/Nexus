@@ -36,6 +36,10 @@ Related docs: [`docs/system-design.md`](../docs/system-design.md),
 
 **Storage lifecycle** 25. [Content-addressed storage with reference-aware deletion](#25-content-addressed-storage-with-reference-aware-deletion) 26. [Distributed locking for check-then-act on shared external state](#26-distributed-locking-for-check-then-act-on-shared-external-state)
 
+**Database internals** 27. [Transaction isolation: READ COMMITTED and EvalPlanQual](#27-transaction-isolation-read-committed-and-evalplanqual)
+
+**Worker coordination** 28. [Single-flight AI runs with a Redis lease](#28-single-flight-ai-runs-with-a-redis-lease)
+
 ---
 
 ## 1. Modular monolith with layered modules
@@ -206,12 +210,16 @@ what lets the code use a single repository layer everywhere (#1).
 
 **Concept** — When a value is computed from the current maximum (`latest version + 1`), concurrent writers
 must be serialized. A row lock on the parent artifact makes the read-compute-write sequence safe; there
-is no unique constraint on `(artifact_id, version)` to catch a collision.
+is no unique constraint on `(artifact_id, version)` to catch a collision. The same lock-the-parent move
+protects replacing all rows for a parent — a knowledge source's chunks: the lock makes overlapping runs
+take turns, and a unique index backs it up if a future path forgets the lock.
 
-**Where** — `apps/api/src/modules/artifacts/` (adding a new artifact version).
+**Where** — `apps/api/src/modules/artifacts/` (adding a new artifact version);
+`apps/api/src/modules/knowledge/` (replacing a source's chunks during ingestion).
 
 **Maps to** — Concurrency control in the artifact-editing flow from `docs/system-design.md`
-("User can edit an artifact … manually or through an editor").
+("User can edit an artifact … manually or through an editor"); see #27 for the Postgres isolation
+mechanics behind the chunk case.
 
 **Example** — Two saves for the same artifact overlap:
 
@@ -224,6 +232,18 @@ B: INSERT version 3, COMMIT
 ```
 
 Without the lock both read `1` and both insert version `2`, corrupting history.
+
+The same thing happens when a source's chunks are replaced:
+
+```
+A: BEGIN, lock source S, DELETE old chunks, INSERT new chunks
+B: BEGIN, lock source S → waits
+A: COMMIT, release lock
+B: gets the lock, DELETE removes A's chunks, INSERT its own, COMMIT
+```
+
+Without the lock, B's `DELETE` starts with a snapshot from before A commits, misses A's new rows, and
+inserts a second set — so every `chunk_index` appears twice. #27 walks through why.
 
 **Code**
 
@@ -238,9 +258,25 @@ await txRepository.insertVersion({ id: versionId, artifactId, version: next, ...
 _`apps/api/src/modules/artifacts/service.ts:285-298`; the lock itself is
 `SELECT … FOR UPDATE` in `apps/api/src/modules/artifacts/repository.ts:166-174`._
 
+```ts
+// apps/api/src/modules/knowledge/service.ts
+await db.transaction(async (tx) => {
+  const txRepository = KnowledgeRepository(tx);
+  await txRepository.lockSourceForUpdate(sourceId); // SELECT … FOR UPDATE on knowledge_sources
+  await txRepository.deleteChunksForSource(sourceId);
+  await txRepository.insertChunks(rows);
+  // ...
+});
+```
+
+_`apps/api/src/modules/knowledge/service.ts:386-406`; lock at
+`apps/api/src/modules/knowledge/repository.ts:27-35`; unique backstop
+`knowledge_source_chunks_source_chunk_idx` in `packages/db/src/schema/knowledge.ts:114-117`._
+
 **Why it matters** — Concurrent edits need not be simultaneous to the millisecond: double-clicks, two
 tabs, retries, and AI writes easily overlap. The lock makes the invariant "version numbers are unique and
-monotonic" hold across all writers.
+monotonic" hold across all writers, and for chunk replacement the lock serializes the runs while the
+unique index turns a missed lock into a failed transaction instead of duplicate chunks.
 
 ---
 
@@ -306,7 +342,8 @@ _`apps/api/src/modules/knowledge/queues.ts:28-36`; same pattern in
 **Not every workflow step is idempotent.** Three levels, strongest to weakest:
 
 - **Idempotent (repeat converges)** — derived key + upsert/replace, or an absolute status set. Knowledge
-  chunk replace (`apps/api/src/modules/knowledge/service.ts:382-398`), inline storage cleanup
+  chunk replace (`apps/api/src/modules/knowledge/service.ts:386-406`, serialized by the row lock and
+  unique index from #5 / #27), inline storage cleanup
   (`apps/api/src/modules/knowledge/service.ts:139-147,152-163`, backed by
   `apps/api/src/storage-keys.ts:209-231`), thumbnail overwrite
   (`apps/api/src/thumbnails/index.ts:50-52`, `apps/api/src/thumbnails/queue.ts:33`), kickoff stage upsert
@@ -365,7 +402,14 @@ responsive while doing AI-scale processing.
 ## 9. Worker concurrency and distributed job locks
 
 **Concept** — Each worker declares how many jobs it runs at once, and BullMQ holds a per-job lock for
-`lockDuration`. A stalled worker's lock can be recovered, so jobs are neither lost nor double-run.
+`lockDuration`. If a worker dies, the lock expires and the job is retried instead of lost. The lock only
+controls who runs the job, though — when BullMQ gives up on a crashed or stalled job, it fails it
+outside the processor, so the worker's `failed` listener has to set the final DB status.
+
+The job lock is renewed from the worker's own event loop. If CPU work starves that loop past
+`lockDuration`, renewal can be missed and BullMQ marks the job **stalled**, moves it back to waiting,
+and another attempt can start it while the first callback is still running — see #28 for the per-run
+lease that stops an AI run from double-running in that case.
 
 **Where** — `apps/api/src/modules/knowledge/worker.ts`, `apps/api/src/modules/research/worker.ts`,
 `apps/api/src/modules/ai/worker.ts`.
@@ -374,6 +418,11 @@ responsive while doing AI-scale processing.
 
 **Example** — Three knowledge sources arrive together; the worker processes three at a time. If a worker
 crashes mid-ingestion, the lock expires and another worker resumes the job (see #11 for resume state).
+Picture a source stuck on `processing` after the worker crashed: after the last stalled retry, BullMQ gives
+up on the job, and nothing inside `processSource` ever runs to tell the row it's done. The worker's
+`failed` listener catches that and switches the source to `failed`, so the page stops spinning. Earlier
+retries leave it `processing` for the next try, and a late failure can't overwrite a source that already
+made it to `ready`.
 
 **Code**
 
@@ -385,10 +434,31 @@ new Worker(KNOWLEDGE_QUEUE, handler, {
 ```
 
 _`apps/api/src/modules/knowledge/worker.ts:30`; `lockDuration` for long AI jobs:
-`apps/api/src/modules/research/worker.ts:83` and `apps/api/src/modules/ai/worker.ts:43` (5 minutes)._
+`apps/api/src/modules/research/worker.ts:81` (5 minutes) and `apps/api/src/modules/ai/worker.ts:108`
+(60 seconds — the AI queue recovers via the run lease in #28 instead of a long lock)._
 
-**Why it matters** — Concurrency is a throughput knob, while the lock is a correctness guarantee. Tuning
-one without the other either starves the queue or duplicates work.
+```ts
+// apps/api/src/modules/knowledge/worker.ts
+knowledgeWorker.on('failed', async (job, err) => {
+  if (!job) return;
+  const maxAttempts = job.opts.attempts ?? 1;
+  const finalAttempt = job.attemptsMade >= maxAttempts || err instanceof UnrecoverableError;
+  if (!finalAttempt) return;
+
+  await knowledgeService.markSourceFailed({
+    sourceId: job.data.sourceId,
+    errorMessage: err.message,
+  });
+});
+```
+
+_`apps/api/src/modules/knowledge/worker.ts:34-46`; the failed handler calls `markSourceFailed`
+(`apps/api/src/modules/knowledge/service.ts:433-441`), which updates only a still-`processing` row
+(`apps/api/src/modules/knowledge/repository.ts:73-80`)._
+
+**Why it matters** — Concurrency is a throughput knob, while the lock is a correctness guarantee. But the
+lock only stops two workers from running the same job at once; the failed listener is what keeps the
+database honest when BullMQ gives up on the job and no worker is running it anymore.
 
 ---
 
@@ -922,8 +992,8 @@ mutating the project.
 
 **Concept** — A writer records the version token it read and applies its write only if the stored token
 still matches; otherwise the write is rejected. This is not BullMQ's `lockDuration` — that lock only
-guarantees one worker owns the job. Here the concern is newer data, so no DB row lock is held while the
-multi-minute LLM call runs.
+guarantees one worker owns the job while it can renew it (see #28). Here the concern is newer data, so
+no DB row lock is held while the multi-minute LLM call runs.
 
 **Where** — Deliverable-suggestion run writing back to onboarding.
 
@@ -1066,3 +1136,211 @@ sections)._
 where the lock lives, and each choice moves a cost: a held database connection (DB lock), lock
 lifetime plus a Redis dependency (Redis lock), or slower cleanup plus jobs that can be lost (deferred
 cleanup). The design decision is picking the cost you can live with.
+
+---
+
+## 27. Transaction isolation: READ COMMITTED and EvalPlanQual
+
+**Concept** — PostgreSQL's default isolation level is `READ COMMITTED`. Each statement gets its own
+**snapshot** of committed data, taken the moment that statement starts: it never sees uncommitted
+changes, and it doesn't see commits that land while it's running. So two statements in the same
+transaction can see different things. For `UPDATE`, `DELETE`, and `SELECT … FOR UPDATE` that touch a
+row another transaction is changing, Postgres waits for that transaction to finish, then re-checks
+just the rows it was already trying to change (`EvalPlanQual`) — it does not take a new snapshot for
+the statement. (Repeatable Read instead uses one snapshot for the whole transaction and raises a
+serialization error if a concurrent update conflicts; Serializable adds conflict detection on top.)
+
+**Why the delete waits but the insert doesn't** — `DELETE` already picked specific rows and needs
+row locks on them; if another transaction is changing those same rows, it waits. `INSERT` is adding
+brand-new rows, so there's no existing row to lock and nothing to wait on (until a unique index gives
+it something to collide with). When the other transaction commits, the waiting `DELETE` re-checks
+only the rows it was already handling (`EvalPlanQual`): they're gone, so it skips them. The newly
+inserted rows never enter that check — they weren't in the statement's snapshot. The next `INSERT`
+runs as a new statement with a new snapshot, but it only adds rows; it doesn't remove the other set.
+
+**Why Postgres does this** — It's a deliberate trade-off. `READ COMMITTED` avoids table-wide
+predicate locks so reads and writes mostly don't block each other; it takes row locks only on
+existing rows being updated or deleted, and after a wait it re-checks just those rows instead of
+re-scanning the whole table. The cost is the SQL standard's **phantom**: rows inserted by another
+transaction can appear — or be missed — between operations (a phantom read). That's exactly what
+happened with the duplicate chunks.
+
+**Where** — Every transaction in the app runs at this default; the chunk replacement in
+`apps/api/src/modules/knowledge/` is where the distinction mattered.
+
+**Maps to** — Complements #5 (row locks) and #7 (idempotent replace); see the sources below.
+
+**Example** — Two chunk replacements for the same source overlap. Start with 3 old chunks:
+
+```
+A: BEGIN, DELETE old chunks (locks those rows), INSERT A0..A2
+B: BEGIN, DELETE old chunks → snapshot was taken before A committed, so it blocks on A's row locks
+A: COMMIT → old rows gone, A0..A2 now committed
+B: wakes up, re-checks only the old rows it wanted to delete → already gone, so it deletes 0;
+   A0..A2 weren't in its snapshot, so they are never considered
+B: INSERT B0..B2 (new statement, new snapshot) → COMMIT
+```
+
+Result: `A0..A2` and `B0..B2` — every `chunk_index` twice. The row lock makes B wait before its
+`DELETE` starts, so after A commits B's fresh `DELETE` statement sees and removes A's chunks; the
+unique index fails B's insert if it ever gets that far.
+
+**Code**
+
+```ts
+// apps/api/src/modules/knowledge/service.ts
+await db.transaction(async (tx) => {
+  const txRepository = KnowledgeRepository(tx);
+  await txRepository.lockSourceForUpdate(sourceId); // SELECT … FOR UPDATE on knowledge_sources
+  await txRepository.deleteChunksForSource(sourceId);
+  await txRepository.insertChunks(rows);
+  // ...
+});
+```
+
+```ts
+// packages/db/src/schema/knowledge.ts
+uniqueIndex('knowledge_source_chunks_source_chunk_idx').on(
+  table.knowledgeSourceId,
+  table.chunkIndex,
+),
+```
+
+_`apps/api/src/modules/knowledge/service.ts:386-406`; lock in
+`apps/api/src/modules/knowledge/repository.ts:27-35`; unique index at
+`packages/db/src/schema/knowledge.ts:114-117`; migration with pre-index dedupe in
+`apps/api/drizzle/0037_dry_beyonder.sql`._
+
+**Why it matters** — "Wrapped in a transaction" doesn't mean overlapping transactions behave as if
+they ran one after another — the isolation level decides what each statement can see. Knowing the
+`READ COMMITTED` rules tells you why a parent row lock and a unique constraint are both needed here.
+
+**Sources** — [PostgreSQL 13.2 Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)
+(Read Committed snapshot, row wait and re-check rules); [PostgreSQL 13.3 Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html);
+[PostgreSQL executor README — EvalPlanQual](https://github.com/postgres/postgres/blob/master/src/backend/executor/README#evalplanqual-read-committed-update-checking).
+
+---
+
+## 28. Single-flight AI runs with a Redis lease
+
+**Concept** — BullMQ protects a job with a **job lock**: a Redis key with a TTL (`lockDuration`) that
+the worker tries to renew while the job runs. The renewal is a timer in the same process, so if the
+event loop is blocked past the TTL, the lock can expire. BullMQ then treats the job as **stalled**,
+moves it back to waiting, and another attempt can start the same job while the first callback is still
+running. A `jobId` doesn't stop this: job-id dedupe only runs when a job is added (`queue.add`), not
+when a stalled job is re-queued.
+
+For AI runs that cost real money, the AI queue adds a second, longer-lived **per-run lease** in Redis
+(`lock:ai-run:<runId>`): only one attempt at a time may work on an `ai_runs` row. It's a lease, not a
+plain mutex: `SET key token NX PX ttl` takes it atomically, the random token identifies the owner, and
+renew/release are small Lua scripts that check the token first. The TTL is what frees the lease if the
+holder dies. Redis's own lock docs warn not to trust a lease forever for a slow process and recommend a
+**fencing** check at the resource — here that is `lease.transaction`, which verifies the token right
+before the terminal DB write.
+
+**Where** — `apps/api/src/redis-lock.ts` (generic lease primitive), `apps/api/src/modules/ai/aiRunLease.ts`
+(`withAiRunLease`, `releaseHeldAiRunLeases`), `apps/api/src/modules/ai/worker.ts` (`handOffAiJobs`, the
+60s job lock, and the `isAiRunTimedOut`/`aiRunTimeoutMessage` helpers); the SIGTERM/SIGINT shutdown
+handler in `apps/api/src/startWorkers.ts`; the read-time deadline in `apps/api/src/modules/ai/service.ts`;
+terminal writes in `apps/api/src/modules/kickoff/worker.ts` and `apps/api/src/modules/deliverables/worker.ts`.
+
+**Maps to** — Builds on the BullMQ job lock in #9 and the Redis lock pattern in #26; protects the
+`ai_runs` lifecycle in #19 and #24 (a lease fence is not optimistic versioning — it only says who may
+write now).
+
+**Example** — A is running a kickoff run for `R`; its BullMQ job lock expires while the event loop is
+blocked. BullMQ marks the job stalled and gives it to B while A's callback is still alive.
+
+```
+A holds lock:ai-run:R (90s TTL, renewed), so B gets "busy".
+B checks ai_runs: still processing → waits 1s and checks again.
+A unblocks, finishes the LLM call, runs its final write inside lease.transaction:
+the Redis token still belongs to A → writes ai_runs = completed → commits.
+A's handler returns → the lease is released.
+B takes the lease, re-checks ai_runs → completed → skips without calling the LLM.
+```
+
+If A really crashed: renewal stops, the lease expires after its 90s TTL, and B takes over. If A was
+frozen past the TTL, B takes over; when A later wakes, `lease.transaction` finds the token is gone and
+throws `AiRunLeaseLostError`, so A writes nothing. (A may still have paid for an LLM call in that
+extreme case.)
+
+**Recovering after the process dies** — both locks have to let go before B can finish `R`: the BullMQ
+job lock *and* the run lease. Releasing only the lease doesn't help, because B can't even see the job
+until the job lock is free. How fast B takes over depends on **how** the process died — and those causes
+are real OS signals, not product terms:
+
+- **Deploy** — you push new code ("add a prompt"). The host starts the new version and sends the old
+  process SIGTERM ("please shut down"). Every platform does this on a release: Railway, Render, Fly,
+  Heroku, ECS, K8s. This is the *most common* case — daily or weekly in practice.
+- **Restart** — the process is restarted for a config change, an unhealthy check, or you re-run
+  `bun run dev`. Same polite SIGTERM, so it behaves like a deploy.
+- **Crash** — the process dies on its own: an uncaught exception, a bug, a host moving the instance, a
+  node reboot, or the platform `kill -9`-ing a wedged process. No warning, so no handler.
+- **OOM (out of memory)** — the process hits its RAM limit and the kernel kills it instantly. Common on
+  small instances: a huge upload, a big PDF/image preview, a giant AI response, or a slow leak over
+  uptime. Also no warning.
+
+Each maps to a different recovery time:
+
+- **Deploy or restart (SIGTERM/SIGINT)**: the handler in `startWorkers.ts` runs — it re-queues in-flight
+  jobs with `job.moveToWait(token)`, releases the held run leases, and exits. B picks the job up in
+  **seconds**. A's half-finished AI call is cut off by the exit, and its lease is already released, so
+  if it tries to save a result the write-time token check rejects and rolls back — B wins cleanly.
+- **Crash or OOM (SIGKILL)**: no handler runs. The 60s job lock and 90s lease just expire, so B takes
+  over in **~1.5–2 minutes**. No double-spend — the original A is dead.
+- **Nobody recovers it**: `AIService.get` (what the UI polls every 3s) sees the run is still
+  `queued`/`processing` past `AI_RUN_TIMEOUT_MS` with **no live lease** and flips it to `failed` on the
+  next poll, so the spinner ends instead of hanging. This is a read-time deadline, not the worker's
+  failure handler — a worker that never runs can't emit a failure, so the read path is what closes the
+  loop.
+
+**Code**
+
+```ts
+// apps/api/src/redis-lock.ts
+const result = await getRedis().set(key, token, 'PX', ttlMs, 'NX');
+if (result !== 'OK') return notAcquiredLease;
+// release and renew run only when the stored token is still ours:
+if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
+```
+
+```ts
+// apps/api/src/modules/ai/aiRunLease.ts
+const assertHeld = async () => {
+  if (!(await lease.isHeld())) throw new AiRunLeaseLostError();
+};
+const session: AiRunLease = {
+  transaction: (write) =>
+    db.transaction(async (tx) => {
+      await assertHeld();
+      return write(tx);
+    }),
+};
+// if the lease is busy, poll until it is free or ai_runs is terminal (completed/failed)
+```
+
+_`apps/api/src/redis-lock.ts:88-150` (acquire/renew/release/`isHeld`, Lua at `:21-55`);
+`apps/api/src/modules/ai/aiRunLease.ts` (TTL 90s at `:9`, renewal cap at `:12`, `releaseHeldAiRunLeases` at
+`:23`, lease-wrapped session at `:88-114`); `handOffAiJobs` at `apps/api/src/modules/ai/worker.ts:34` plus
+`isAiRunTimedOut`/`aiRunTimeoutMessage` at `:22-28`; SIGTERM/SIGINT handler at
+`apps/api/src/startWorkers.ts:51-64`; read-time deadline at `apps/api/src/modules/ai/service.ts:16-33`;
+`failIfStillActive` at `apps/api/src/modules/ai/repository.ts:51`; terminal writes at
+`apps/api/src/modules/kickoff/worker.ts:117` and `apps/api/src/modules/deliverables/worker.ts:46,153`._
+
+**Trade-offs** — The lease TTL is 90s (renewed every 30s) — just long enough to outlive the AI worker's
+60s job lock, yet short enough that a crashed run isn't blocked long. Renewal stops after 30 minutes.
+Renewal uses the same event loop, so a freeze past the TTL can still expire the lease; the fence then
+blocks the stale write, but a duplicate provider call may already have happened. A waiting attempt
+occupies a worker slot while it polls. A longer TTL means slower takeover after a real crash; a shorter
+one means overlap sooner. The read-time deadline in `service.ts` is gated on "no live lease", so it only
+declares a run dead when nothing is actually working on it. Single-instance Redis has the usual failover
+caveat noted in the Redis lock docs.
+
+**Why it matters** — A job lock lets a healthy worker prove it still owns a job; it can't help a worker
+that is too busy to renew it. A separate per-run lease plus a write-time token check makes the AI run
+single-flight and stops the late, stale copy from winning.
+
+**Sources** — [BullMQ — Stalled Jobs](https://docs.bullmq.io/guide/workers/stalled-jobs);
+[BullMQ — Job IDs](https://docs.bullmq.io/guide/jobs/job-ids);
+[Redis — Distributed Locks](https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/).

@@ -260,6 +260,13 @@
       "when": 1796641966241,
       "tag": "0036_safe_christian_walker",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798108962014,
+      "tag": "0037_dry_beyonder",
+      "breakpoints": true
     }
   ]
 }

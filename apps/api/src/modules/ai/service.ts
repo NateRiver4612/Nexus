@@ -2,6 +2,8 @@ import { aiRuns, type Db } from '@nexus/db';
 
 import { ensureExists, InternalError } from '../../errors';
 import { AIRepository } from './repository';
+import { isAiRunLeaseHeld } from './aiRunLease';
+import { aiRunTimeoutMessage, isAiRunTimedOut } from './worker';
 import type { Usage } from '@nexus/types';
 
 type AIRunType = typeof aiRuns.$inferSelect;
@@ -11,6 +13,26 @@ export function AIService(db: Db) {
 
   async function get(id: string): Promise<AIRunType | undefined> {
     const row = await aiRepository.getById(id);
+    if (!row) return row;
+
+    // A queued run past its clock ceiling with no live lease is dead — surface it as failed
+    // instead of leaving the UI on "processing". `startedAt` is stamped on the first attempt,
+    // so a job that never ran falls back to its creation time. Scoped to the tasks whose UI
+    // polls this DTO; research and synchronous chat keep their own lifecycle.
+    if (
+      (row.aiTask === 'kickoff' || row.aiTask === 'deliverable-suggestion') &&
+      (row.status === 'queued' || row.status === 'processing') &&
+      isAiRunTimedOut(row.startedAt ?? row.createdAt) &&
+      !(await isAiRunLeaseHeld(id))
+    ) {
+      await aiRepository.failIfStillActive(id, aiRunTimeoutMessage());
+      return {
+        ...row,
+        status: 'failed',
+        errorMessage: aiRunTimeoutMessage(),
+        completedAt: new Date(),
+      };
+    }
 
     return row;
   }
