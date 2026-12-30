@@ -434,7 +434,8 @@ new Worker(KNOWLEDGE_QUEUE, handler, {
 ```
 
 _`apps/api/src/modules/knowledge/worker.ts:30`; `lockDuration` for long AI jobs:
-`apps/api/src/modules/research/worker.ts:81` and `apps/api/src/modules/ai/worker.ts:58` (5 minutes)._
+`apps/api/src/modules/research/worker.ts:81` (5 minutes) and `apps/api/src/modules/ai/worker.ts:108`
+(60 seconds — the AI queue recovers via the run lease in #28 instead of a long lock)._
 
 ```ts
 // apps/api/src/modules/knowledge/worker.ts
@@ -1238,19 +1239,20 @@ holder dies. Redis's own lock docs warn not to trust a lease forever for a slow 
 before the terminal DB write.
 
 **Where** — `apps/api/src/redis-lock.ts` (generic lease primitive), `apps/api/src/modules/ai/aiRunLease.ts`
-(`withAiRunLease`), `apps/api/src/modules/ai/worker.ts`; terminal writes in
-`apps/api/src/modules/kickoff/worker.ts` and `apps/api/src/modules/deliverables/worker.ts`.
+(`withAiRunLease`, `releaseHeldAiRunLeases`), `apps/api/src/modules/ai/worker.ts` (`handOffAiJobs`, the
+60s job lock, and the `isAiRunTimedOut`/`aiRunTimeoutMessage` helpers); the SIGTERM/SIGINT shutdown
+handler in `apps/api/src/startWorkers.ts`; the read-time deadline in `apps/api/src/modules/ai/service.ts`;
+terminal writes in `apps/api/src/modules/kickoff/worker.ts` and `apps/api/src/modules/deliverables/worker.ts`.
 
 **Maps to** — Builds on the BullMQ job lock in #9 and the Redis lock pattern in #26; protects the
 `ai_runs` lifecycle in #19 and #24 (a lease fence is not optimistic versioning — it only says who may
 write now).
 
 **Example** — A is running a kickoff run for `R`; its BullMQ job lock expires while the event loop is
-blocked (5-minute `lockDuration`). BullMQ marks the job stalled and gives it to B while A's callback is
-still alive.
+blocked. BullMQ marks the job stalled and gives it to B while A's callback is still alive.
 
 ```
-A holds lock:ai-run:R (15m TTL, renewed), so B gets "busy".
+A holds lock:ai-run:R (90s TTL, renewed), so B gets "busy".
 B checks ai_runs: still processing → waits 1s and checks again.
 A unblocks, finishes the LLM call, runs its final write inside lease.transaction:
 the Redis token still belongs to A → writes ai_runs = completed → commits.
@@ -1258,10 +1260,40 @@ A's handler returns → the lease is released.
 B takes the lease, re-checks ai_runs → completed → skips without calling the LLM.
 ```
 
-If A really crashed: renewal stops, the lease expires after its TTL, and B takes over. If A was frozen
-past the 15-minute TTL, B takes over; when A later wakes, `lease.transaction` finds the token is gone
-and throws `AiRunLeaseLostError`, so A writes nothing. (A may still have paid for an LLM call in that
+If A really crashed: renewal stops, the lease expires after its 90s TTL, and B takes over. If A was
+frozen past the TTL, B takes over; when A later wakes, `lease.transaction` finds the token is gone and
+throws `AiRunLeaseLostError`, so A writes nothing. (A may still have paid for an LLM call in that
 extreme case.)
+
+**Recovering after the process dies** — both locks have to let go before B can finish `R`: the BullMQ
+job lock *and* the run lease. Releasing only the lease doesn't help, because B can't even see the job
+until the job lock is free. How fast B takes over depends on **how** the process died — and those causes
+are real OS signals, not product terms:
+
+- **Deploy** — you push new code ("add a prompt"). The host starts the new version and sends the old
+  process SIGTERM ("please shut down"). Every platform does this on a release: Railway, Render, Fly,
+  Heroku, ECS, K8s. This is the *most common* case — daily or weekly in practice.
+- **Restart** — the process is restarted for a config change, an unhealthy check, or you re-run
+  `bun run dev`. Same polite SIGTERM, so it behaves like a deploy.
+- **Crash** — the process dies on its own: an uncaught exception, a bug, a host moving the instance, a
+  node reboot, or the platform `kill -9`-ing a wedged process. No warning, so no handler.
+- **OOM (out of memory)** — the process hits its RAM limit and the kernel kills it instantly. Common on
+  small instances: a huge upload, a big PDF/image preview, a giant AI response, or a slow leak over
+  uptime. Also no warning.
+
+Each maps to a different recovery time:
+
+- **Deploy or restart (SIGTERM/SIGINT)**: the handler in `startWorkers.ts` runs — it re-queues in-flight
+  jobs with `job.moveToWait(token)`, releases the held run leases, and exits. B picks the job up in
+  **seconds**. A's half-finished AI call is cut off by the exit, and its lease is already released, so
+  if it tries to save a result the write-time token check rejects and rolls back — B wins cleanly.
+- **Crash or OOM (SIGKILL)**: no handler runs. The 60s job lock and 90s lease just expire, so B takes
+  over in **~1.5–2 minutes**. No double-spend — the original A is dead.
+- **Nobody recovers it**: `AIService.get` (what the UI polls every 3s) sees the run is still
+  `queued`/`processing` past `AI_RUN_TIMEOUT_MS` with **no live lease** and flips it to `failed` on the
+  next poll, so the spinner ends instead of hanging. This is a read-time deadline, not the worker's
+  failure handler — a worker that never runs can't emit a failure, so the read path is what closes the
+  loop.
 
 **Code**
 
@@ -1289,16 +1321,21 @@ const session: AiRunLease = {
 ```
 
 _`apps/api/src/redis-lock.ts:88-150` (acquire/renew/release/`isHeld`, Lua at `:21-55`);
-`apps/api/src/modules/ai/aiRunLease.ts:73-108` (TTL constants at `:7-14`, types at `:20-31`); lease-wrapped
-dispatch at `apps/api/src/modules/ai/worker.ts:31-65`; failed/completed guards at `:74-135`; terminal
-writes at `apps/api/src/modules/kickoff/worker.ts:117` and `apps/api/src/modules/deliverables/worker.ts:46,153`._
+`apps/api/src/modules/ai/aiRunLease.ts` (TTL 90s at `:9`, renewal cap at `:12`, `releaseHeldAiRunLeases` at
+`:23`, lease-wrapped session at `:88-114`); `handOffAiJobs` at `apps/api/src/modules/ai/worker.ts:34` plus
+`isAiRunTimedOut`/`aiRunTimeoutMessage` at `:22-28`; SIGTERM/SIGINT handler at
+`apps/api/src/startWorkers.ts:51-64`; read-time deadline at `apps/api/src/modules/ai/service.ts:16-33`;
+`failIfStillActive` at `apps/api/src/modules/ai/repository.ts:51`; terminal writes at
+`apps/api/src/modules/kickoff/worker.ts:117` and `apps/api/src/modules/deliverables/worker.ts:46,153`._
 
-**Trade-offs** — The lease TTL is 15 minutes (above BullMQ's 5-minute job lock) and renewal stops after
-30 minutes. Renewal uses the same event loop, so a freeze past the TTL can still expire the lease; the
-fence then blocks the stale write, but a duplicate provider call may already have happened. A waiting
-attempt occupies a worker slot while it polls. A longer TTL means slower takeover after a real crash;
-a shorter one means overlap sooner. Single-instance Redis has the usual failover caveat noted in the
-Redis lock docs.
+**Trade-offs** — The lease TTL is 90s (renewed every 30s) — just long enough to outlive the AI worker's
+60s job lock, yet short enough that a crashed run isn't blocked long. Renewal stops after 30 minutes.
+Renewal uses the same event loop, so a freeze past the TTL can still expire the lease; the fence then
+blocks the stale write, but a duplicate provider call may already have happened. A waiting attempt
+occupies a worker slot while it polls. A longer TTL means slower takeover after a real crash; a shorter
+one means overlap sooner. The read-time deadline in `service.ts` is gated on "no live lease", so it only
+declares a run dead when nothing is actually working on it. Single-instance Redis has the usual failover
+caveat noted in the Redis lock docs.
 
 **Why it matters** — A job lock lets a healthy worker prove it still owns a job; it can't help a worker
 that is too busy to renew it. A separate per-run lease plus a write-time token check makes the AI run

@@ -17,6 +17,16 @@ import { handleKickoffJob } from '../kickoff/worker';
 import { handleDeliverableSuggestionJob } from '../deliverables/worker';
 import { isAiRunLeaseHeld, withAiRunLease } from './aiRunLease';
 
+// Wall-clock timeout shared by the failure handler and the read path, so both agree on
+// when a run is dead and on the message the UI shows.
+export const isAiRunTimedOut = (startedAt: Date | null | undefined, now = Date.now()) =>
+  startedAt !== null &&
+  startedAt !== undefined &&
+  now - startedAt.getTime() >= env.AI_RUN_TIMEOUT_MS;
+
+export const aiRunTimeoutMessage = () =>
+  `Run timed out after ${Math.round(env.AI_RUN_TIMEOUT_MS / 60_000)} minutes.`;
+
 // Job id -> lock token for jobs this process is running; the token is needed to requeue them.
 const activeJobs = new Map<string, string>();
 
@@ -126,11 +136,7 @@ const AIWorker = () => {
     // A stale failed attempt must not flip an already-completed run back to failed.
     if (run?.status === 'completed') return;
 
-    const startedAt = run?.startedAt;
-    const timedOut =
-      startedAt !== null &&
-      startedAt !== undefined &&
-      Date.now() - startedAt.getTime() >= env.AI_RUN_TIMEOUT_MS;
+    const timedOut = isAiRunTimedOut(run?.startedAt);
 
     await db
       .update(aiRuns)
@@ -138,9 +144,7 @@ const AIWorker = () => {
         finalAttempt || timedOut
           ? {
               status: 'failed',
-              errorMessage: timedOut
-                ? `Run timed out after ${Math.round(env.AI_RUN_TIMEOUT_MS / 60_000)} minutes.`
-                : String(err),
+              errorMessage: timedOut ? aiRunTimeoutMessage() : String(err),
               updatedAt: new Date(),
             }
           : { stage: 'retrying', stageUpdatedAt: new Date(), updatedAt: new Date() },
