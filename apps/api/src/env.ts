@@ -26,11 +26,15 @@ const envSchema = z.object({
   GOTENBERG_URL: z.url().default('http://localhost:3005'),
   OPENAI_API_KEY: z.string().default(''),
   DEEPSEEK_API_KEY: z.string().default(''),
+  ANTHROPIC_API_KEY: z.string().default(''),
   AI_EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   AI_KICKOFF_MODEL: z.string().default('deepseek-v4-flash'),
   AI_KICKOFF_MODE: z.string().default('deep'),
   // The research-prompt builder is a small, cheap call; the heavy lifting is Tavily's.
   AI_RESEARCH_MODEL: z.string().default('deepseek-v4-flash'),
+  // Offline judge defaults: comma-separated `provider:model` specs, so one run can compare
+  // several judges. The judge script's repeatable `--model` flag overrides this list.
+  AI_JUDGE_MODELS: z.string().default('deepseek:deepseek-v4-pro'),
   // Hard wall-clock ceiling for a single AI run (measured from its first start, across
   // BullMQ retries). Also used as the per-request timeout so a hung provider call can't
   // sit for the SDK's default. 5 minutes gives the finer kickoff plan headroom to finish
@@ -40,7 +44,7 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(5 * 60 * 1000),
-  AI_TRANSCRIPTION_MODEL: z.string().default('gpt-4o-mini-transcribe'),
+  AI_TRANSCRIPTION_MODEL: z.string().default('gpt-transcribe'),
   // Separate from AI_RUN_TIMEOUT_MS: a 25 MB recording can legitimately take several minutes
   // to transcribe, which the general run ceiling would cut off.
   AI_TRANSCRIPTION_TIMEOUT_MS: z.coerce

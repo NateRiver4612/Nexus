@@ -99,7 +99,7 @@ async function extractFromAudio(source: ExtractableSource): Promise<string> {
 
 /**
  * Transcribes audio bytes to text. Shared by the knowledge worker and chat attachments, so both
- * go through the same provider. Needs the OpenAI key (whisper-class model).
+ * go through the same provider. Needs the OpenAI key (transcription model).
  */
 export async function extractAudioFromBuffer({
   body,

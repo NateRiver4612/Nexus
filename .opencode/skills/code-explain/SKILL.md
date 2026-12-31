@@ -62,7 +62,16 @@ For a tricky helper inside the file, use a short `@example` instead of repeating
    */
   ```
 
-- Keep the header about the contract. Inline `//` comments stay next to the decision they explain.
+- Keep the header about the contract. Inline `//` comments belong on **decision points** — guards,
+  fallbacks, skip/ordering choices, and non-obvious queries — and explain **why** that choice is
+  there. Place them directly above the decision they justify, not on declarations or helpers.
+  Do not restate what the next line already says.
+- Example of a useful inline comment:
+  ```ts
+  // project_onboarding is unique per (userId, projectId). Join both keys so each run
+  // pairs with its owner's onboarding row; joining only projectId could duplicate runs.
+  ```
+  This says why the join uses both keys and what goes wrong otherwise — not just "join onboarding".
 
 ## Example — JSON transform
 

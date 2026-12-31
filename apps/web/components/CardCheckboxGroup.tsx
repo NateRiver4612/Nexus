@@ -33,7 +33,10 @@ type CardCheckboxGroupProps<TFieldValues extends FieldValues = FieldValues> = {
   onValueChange?: (values: CardCheckboxValue[]) => void;
 };
 
-/** Multi-select card grid bound to a `string[]` field, built on the shared `Checkbox` primitive. */
+/**
+ * Multi-select card grid bound to a `string[]` field, built on the shared `Checkbox` primitive.
+ * The checkbox toggles selection; clicking the rest of the card opens its edit action when one exists.
+ */
 export const CardCheckboxGroup = <TFieldValues extends FieldValues = FieldValues>({
   name,
   options,
@@ -78,8 +81,13 @@ export const CardCheckboxGroup = <TFieldValues extends FieldValues = FieldValues
                 const Icon = option.icon;
 
                 return (
-                  <label
+                  <div
                     key={option.value}
+                    onClick={() => {
+                      if (disabled) return;
+                      if (option.onEdit) option.onEdit();
+                      else toggle(option);
+                    }}
                     className={cn(
                       'group flex min-h-[76px] cursor-pointer items-center gap-3 rounded-item border px-4 py-3 text-left transition-colors',
                       disabled && 'cursor-not-allowed opacity-50',
@@ -88,14 +96,19 @@ export const CardCheckboxGroup = <TFieldValues extends FieldValues = FieldValues
                         : 'border-border bg-surface hover:border-placeholder',
                     )}
                   >
-                    <Checkbox
-                      checked={isSelected}
-                      value={option.value}
-                      disabled={disabled}
-                      onCheckedChange={() => toggle(option)}
-                      aria-label={option.label}
-                      className="size-5 rounded-md data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=checked]:text-action-foreground"
-                    />
+                    <span
+                      onClick={(event) => event.stopPropagation()}
+                      className="flex shrink-0 items-center"
+                    >
+                      <Checkbox
+                        checked={isSelected}
+                        value={option.value}
+                        disabled={disabled}
+                        onCheckedChange={() => toggle(option)}
+                        aria-label={option.label}
+                        className="size-5 rounded-md data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=checked]:text-action-foreground"
+                      />
+                    </span>
 
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
                       <span className="truncate text-sm font-semibold text-foreground">
@@ -142,7 +155,7 @@ export const CardCheckboxGroup = <TFieldValues extends FieldValues = FieldValues
                         <Icon size={18} />
                       </span>
                     )}
-                  </label>
+                  </div>
                 );
               })}
             </div>

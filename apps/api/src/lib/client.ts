@@ -1,8 +1,13 @@
+import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import { env } from '../env';
 import type { AITaskType } from '@nexus/types';
 
-const globalForOpenAI = globalThis as unknown as { nexusOpenAI?: OpenAI; nexusDeepSeek?: OpenAI };
+const globalForOpenAI = globalThis as unknown as {
+  nexusOpenAI?: OpenAI;
+  nexusDeepSeek?: OpenAI;
+  nexusAnthropic?: Anthropic;
+};
 
 export function getOpenAI() {
   // Reuse a single client across hot-reloading dev servers.
@@ -27,6 +32,18 @@ export function getDeepSeekClient() {
     });
   }
   return globalForOpenAI.nexusDeepSeek;
+}
+
+export function getAnthropic() {
+  if (!globalForOpenAI.nexusAnthropic) {
+    globalForOpenAI.nexusAnthropic = new Anthropic({
+      apiKey: env.ANTHROPIC_API_KEY,
+      // SDK retries would silently multiply billed calls.
+      maxRetries: 0,
+      timeout: env.AI_RUN_TIMEOUT_MS,
+    });
+  }
+  return globalForOpenAI.nexusAnthropic;
 }
 
 const MODELS: Record<AITaskType, string> = {

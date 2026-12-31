@@ -50,7 +50,7 @@ const OnboardingSkeleton = () => {
         <Skeleton className="h-4 w-1/2" />
       </div>
       <Skeleton className="h-14 rounded-card" />
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[3fr_2fr]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="flex flex-col gap-4">
           <Skeleton className="h-44 rounded-card" />
           <Skeleton className="h-24 rounded-card" />
@@ -371,7 +371,7 @@ export function Onboarding() {
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[3fr_2fr] xl:items-start">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
         <div className="relative isolate flex min-w-0 flex-col gap-4">
           <span
             aria-hidden="true"
