@@ -4,9 +4,9 @@ import { aiRuns, type Db, type DbTransaction } from '@nexus/db';
 
 import { acquireRedisLease } from '../../redis-lock';
 
-// Comfortably above BullMQ's 5-minute job lock: when a false stall re-delivers the job, the
-// original attempt's run lease is still alive, so the copy waits instead of double-calling.
-const RUN_LEASE_TTL_MS = 15 * 60 * 1000;
+// Longer than the AI worker's job lock, so a redelivered job waits for a live attempt instead of
+// double-calling. Kept short because this is also how long a crashed run stays blocked.
+const RUN_LEASE_TTL_MS = 90 * 1000;
 // Long enough for the longest run (AI_RUN_TIMEOUT_MS ceiling is 5 minutes); renewal stops after
 // this so a hung process eventually frees the run.
 const RUN_LEASE_MAX_HOLD_MS = 30 * 60 * 1000;
@@ -16,6 +16,13 @@ const RUN_LEASE_KEY_PREFIX = 'lock:ai-run:';
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const runLeaseKey = (runId: string) => `${RUN_LEASE_KEY_PREFIX}${runId}`;
+
+// Leases this process is running work under, so shutdown can free them.
+const heldLeases = new Set<Awaited<ReturnType<typeof acquireRedisLease>>>();
+
+export async function releaseHeldAiRunLeases() {
+  await Promise.all([...heldLeases].map((lease) => lease.release()));
+}
 
 /** Thrown by stale attempts that lost the lease; they must not write partial results. */
 export class AiRunLeaseLostError extends Error {
@@ -84,6 +91,7 @@ export async function withAiRunLease<T>({
     const lease = await acquireRunLease(runId);
 
     if (lease.acquired) {
+      heldLeases.add(lease);
       try {
         if (isTerminal(await getRunStatus(db, runId))) return { ran: false };
 
@@ -101,6 +109,7 @@ export async function withAiRunLease<T>({
 
         return { ran: true, value: await fn(session) };
       } finally {
+        heldLeases.delete(lease);
         await lease.release();
       }
     }

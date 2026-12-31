@@ -1,7 +1,8 @@
 import { Worker } from 'bullmq';
 import { getRedis } from './redis';
 import KnowledgeWorker from './modules/knowledge/worker';
-import AIWorker from './modules/ai/worker';
+import AIWorker, { handOffAiJobs } from './modules/ai/worker';
+import { releaseHeldAiRunLeases } from './modules/ai/aiRunLease';
 import AttachmentWorker from './modules/ai/attachments/worker';
 import ResearchWorker from './modules/research/worker';
 import ThumbnailWorker from './thumbnails/worker';
@@ -46,6 +47,21 @@ export function startWorkers() {
 
   pingWorker.on('completed', onComplete);
   pingWorker.on('failed', onFailed);
+
+  const shutdown = async (signal: string) => {
+    console.log(`[worker] ${signal} received, handing off AI jobs.`);
+    // Don't let an unreachable Redis block the exit; the locks expire on their own.
+    setTimeout(() => process.exit(1), 5_000).unref();
+    try {
+      await handOffAiJobs(aiWorker);
+      await releaseHeldAiRunLeases();
+    } catch (error) {
+      console.error('[worker] hand-off failed:', error);
+    }
+    process.exit(0);
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 
   globalForWorkers.nexusWorkers = Object.assign(
     [pingWorker, knowledgeWorkder, aiWorker, attachmentWorker, researchWorker, thumbnailWorker],
